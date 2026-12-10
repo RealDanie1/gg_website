@@ -1,6 +1,6 @@
 # GG Clan website
 
-A static Age of Empires II site for the `lggl` clan tag. Plain HTML, CSS and JavaScript, backed by a SQLite database refreshed on GitHub’s servers. Visitors read published JSON files; page loads, filters, dossiers and retries never contact the AoE2 Companion or Discord data APIs.
+A static Age of Empires II site for the `lggl` and `ggʹ` clan tags. Plain HTML, CSS and JavaScript, backed by a SQLite database refreshed on GitHub’s servers. Visitors read published JSON files; page loads, filters, dossiers and retries never contact the AoE2 Companion or Discord data APIs.
 
 ## Run and verify
 

@@ -3,13 +3,14 @@
    ------------------------------------------------------------
    This is the only file you need to edit. No build step.
    The roster is updated daily from the AoE2 ladder for the clan
-   tag below, so new members appear on their own. Everything here
+   tags below, so new members appear on their own. Everything here
    is flavour layered on top of that stored data.
    ============================================================ */
 
 const CLAN = {
   name: "GG Clan",
-  clanTag: "lggl",                          // the in-game clan tag the ladder is queried with
+  clanTag: "lggl",                          // primary tag and snapshot identifier
+  additionalClanTags: ["ggʹ"],
   blurb:
     "We are a Czechoslovakian Age of Empires II clan. If you don't rage or build a nice city, you're in the wrong place.",
   discord: "https://discord.gg/eZrvfwaJJM",

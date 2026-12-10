@@ -57,7 +57,11 @@ try {
     const parsed = new URL(url);
     if (parsed.hostname === "discord.com") return { ok: false, status: 403 };
     if (parsed.pathname.includes("/leaderboards/")) {
-      return response(parsed.searchParams.has("country") ? { total: 123 } : { players: roster.map(entry) });
+      if (parsed.searchParams.has("country")) return response({ total: 123 });
+      const tag = parsed.searchParams.get("clan");
+      assert.ok(["lggl", "ggʹ"].includes(tag));
+      const members = tag === "ggʹ" ? [first, second] : roster.filter(member => member !== second);
+      return response({ players: members.map(entry) });
     }
     if (parsed.pathname.endsWith("/profiles")) return response({ profiles: roster.map(profile) });
     if (parsed.pathname.includes("/profiles/")) return response(profile(roster.find(member => String(member.profileId) === parsed.pathname.split("/").pop())));
@@ -72,6 +76,7 @@ try {
   await update({ databasePath, fetcher: successFetch });
   store = await openStore(databasePath);
   assert.equal(store.loadMatches().size, originalMatches.size + 301, "Shared matches are stored once, and later exclusive matches are retained");
+  assert.deepEqual(new Set(store.getJson("roster.json").map(member => member.profileId)), new Set(roster.map(member => member.profileId)));
   assert.equal(store.loadMatches().get(String(newMatchId)).players[0].won, null, "Unknown results survive SQLite round trips");
   assert.notEqual(store.getJson("meta.json").updatedAt, originalMeta.updatedAt);
   assert.ok(Object.values(store.getJson("meta.json").players).every(player => player.historyComplete));

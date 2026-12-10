@@ -180,7 +180,7 @@
   $("[data-creed-title]").innerHTML = esc(CLAN.creedTitle) + '<span class="period">.</span>';
   $("[data-creed-lead]").textContent = CLAN.creedLead;
   $("[data-warcry]").textContent = CLAN.warcry;
-  $("[data-clantag]").textContent = CLAN.clanTag;
+  $("[data-clantag]").textContent = [CLAN.clanTag, ...CLAN.additionalClanTags].join(" / ");
   $("[data-year]").textContent = new Date().getFullYear();
 
   $$("[data-discord]").forEach(function (a) {

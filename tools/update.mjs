@@ -156,10 +156,7 @@ function ladderRecord(entry) {
 
 /* Same merge as AOE.fetchRoster: a member who only plays unranked still
    has to appear, so the three boards are unioned on profile id. */
-async function pullRoster(clanTag, ladderIds) {
-  const members = new Map();
-  let reached = 0;
-
+async function pullClanMembers(clanTag, ladderIds, members) {
   for (const id of ladderIds) {
     let players = [];
     try {
@@ -169,7 +166,6 @@ async function pullRoster(clanTag, ladderIds) {
       );
       if (!Array.isArray(payload.players)) throw new Error("Invalid leaderboard payload");
       players = payload.players;
-      reached++;
     } catch (err) {
       throw new Error("Leaderboard " + id + " failed: " + err.message);
     }
@@ -195,8 +191,12 @@ async function pullRoster(clanTag, ladderIds) {
       };
     }
   }
+}
 
-  if (!reached || !members.size) throw new Error("Empty roster — refusing to overwrite the database");
+async function pullRoster(clanTags, ladderIds) {
+  const members = new Map();
+  for (const tag of clanTags) await pullClanMembers(tag, ladderIds, members);
+  if (!members.size) throw new Error("Empty roster — refusing to overwrite the database");
   return [...members.values()];
 }
 
@@ -384,7 +384,7 @@ export async function main({ databasePath = DATABASE_PATH, fetcher = fetch } = {
     log("  database opened: " + store.size + " matches");
     if (meta.clanTag !== clan.clanTag) throw new Error("Database belongs to another clan");
 
-    const roster = await pullRoster(clan.clanTag, ladderIds);
+    const roster = await pullRoster([clan.clanTag, ...clan.additionalClanTags], ladderIds);
     log("  roster: " + roster.length + " members");
     const ids = roster.map((m) => m.profileId);
     const profiles = await pullProfiles(ids);
