@@ -58,7 +58,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry_deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -110,4 +110,13 @@ jobs:
           path: dist
       - name: Publish the new snapshot
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      # Pages can briefly report zero artifacts immediately after a successful upload.
+      - name: Wait before retrying publication
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+      - name: Retry publishing the uploaded snapshot
+        id: retry_deployment
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
