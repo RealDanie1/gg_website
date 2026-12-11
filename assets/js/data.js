@@ -61,6 +61,8 @@ const CLAN = {
 
   /* Anyone listed here is hidden from the public roster. */
   hidden: [],
+  // AoE profile ID -> confirmed Twitch login for live stream links.
+  twitchChannels: {},
 
   /* ------------------------------------------------------------------
      External profile links shown when a roster row is expanded.

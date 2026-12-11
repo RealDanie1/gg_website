@@ -1,6 +1,6 @@
 # GG Clan website
 
-A static Age of Empires II site for the `lggl` and `ggʹ` clan tags. Plain HTML, CSS and JavaScript, backed by a SQLite database refreshed on GitHub’s servers. Visitors read published JSON files; page loads, filters, dossiers and retries never contact the AoE2 Companion or Discord data APIs.
+A static Age of Empires II site for the `lggl` and `ggʹ` clan tags. Plain HTML, CSS and JavaScript, backed by a SQLite database refreshed on GitHub’s servers. Historical stats, dossiers and Discord read published JSON files. The hosted live match panel connects directly to AoE2 Companion.
 
 ## Run and verify
 
@@ -18,6 +18,8 @@ node --check assets/js/aoe.js
 Use Node 24 or newer for the tools; SQLite and fetch are built in, with no npm installation required. Open `http://localhost:4173`. You can also open `index.html` directly after building. Local `file://` previews load generated script copies of the saved JSON; hosted pages load the JSON files. Both use the same database snapshot, with no live API fallback.
 
 ## Data display
+
+The live panel above the roster subscribes directly to AoE2 Companion's ongoing-match WebSocket while the hosted page is visible. It follows public roster IDs independently of historical filters and hides disconnected or finished games. Team lineups start expanded. Public matches link to the installed game through `aoe2de://1/<matchId>`. Optional `CLAN.twitchChannels` entries map profile IDs to confirmed Twitch logins. The panel checks those channels through Companion and links confirmed live streams. File previews remain offline. The daily database and Pages workflow serve historical data independently.
 
 The roster and clan statistics each keep their own game mode and date range. Player profiles start with the roster selection. Duos start with the clan selection. Each detail view keeps its own filters while open.
 

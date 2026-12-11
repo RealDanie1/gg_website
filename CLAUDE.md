@@ -9,7 +9,7 @@ changing behaviour it describes.
 A static site for the GG Age of Empires II clan (in-game tag `lggl`).
 **No frontend build, no npm dependencies, no runtime backend.** SQLite is the
 durable store; GitHub Actions refreshes it daily and publishes JSON snapshots.
-Browsers read only `data/public/`; never add an external data API fallback.
+Historical views read only `data/public/`; never add an external data API fallback. The hosted live panel in `assets/js/live.js` subscribes separately to ongoing matches and optionally checks configured Twitch accounts through Companion.
 
 ## Commands
 
@@ -73,7 +73,7 @@ Every data fetch reads `data/public/`. HTTP pages use JSON; direct `file://`
 previews load matching generated `.js` copies through `GG_SNAPSHOT`. Missing files, another clan tag or
 missing ladder coverage must fail or omit optional decoration locally. Never
 contact AoE2 Companion or Discord APIs from browser scripts, including retries,
-profile expansion and filter changes. Only `tools/update.mjs` fetches
+profile expansion and filter changes. For stored snapshots only `tools/update.mjs` fetches
 upstream data. A refresh commits once after every required response succeeds;
 failed jobs preserve the existing database and live deployment.
 

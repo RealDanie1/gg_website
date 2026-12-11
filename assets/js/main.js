@@ -1846,6 +1846,7 @@
     state.roster = members.filter(function (m) {
       return CLAN.hidden.indexOf(m.name) === -1;
     });
+    if (window.GG_LIVE) window.GG_LIVE.start(state.roster);
     state.roster.forEach(function (m) { registerModes(m.ladders); });
     syncModes(switchEl, "data-ladder", state.rosterLadder);
 

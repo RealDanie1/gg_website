@@ -1,0 +1,40 @@
+/* Live match cards span both roster columns and collapse independently. */
+#liveMatches { grid-column:1/-1; min-width:0; margin-bottom:clamp(22px,3vw,32px); }
+.lm-card { background:#101315; border:1px solid var(--line); border-top:2px solid var(--red); }
+.lm-card + .lm-card { margin-top:12px; }
+.lm-head { display:flex; align-items:center; gap:14px; padding:18px 22px; background:linear-gradient(90deg,rgba(8,11,11,.96),rgba(8,11,11,.73) 46%,rgba(8,11,11,.5)),url(../img/cities/thumb-03.webp) center 53%/cover; }
+.lm-info { flex:1; min-width:0; }
+.lm-meta { display:flex; gap:12px; flex-wrap:wrap; align-items:center; font:500 var(--fs-micro) var(--mono); color:#c0c3be; }
+.lm-meta b { color:#ffa3a5; letter-spacing:.07em; }
+.lm-title { display:flex; align-items:center; flex-wrap:wrap; gap:4px 18px; margin:4px 0; }
+.lm-title h3 { margin:0; font:400 clamp(36px,5vw,55px)/1.05 var(--display); text-transform:uppercase; }
+.lm-title h3 span { color:var(--red-bright); }
+.lm-watch { display:inline-flex; align-items:center; gap:4px; min-height:26px; padding:3px 8px; border:1px solid #de5558; border-radius:3px; background:#b92a31; color:#fff; font:600 var(--fs-micro)/1.3 var(--sans); }
+.lm-watch::before { content:""; width:13px; height:13px; background:currentColor; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center/contain; }
+.lm-watch:hover { background:#cc3039; }
+.lm-info p,.lm-toggle { font-size:var(--fs-mini); }
+.lm-map { width:clamp(56px,9vw,92px); height:auto; }
+.lm-toggle { padding:6px 9px; border:1px solid var(--line-hard); border-radius:3px; background:#151817; }
+.lm-teams { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-top:1px solid var(--line); }
+.lm-teams section { min-width:0; padding:12px 18px 8px; }
+.lm-teams section:nth-child(even) { border-left:1px solid var(--line); }
+.lm-teams header,.lm-teams footer { display:flex; align-items:center; justify-content:space-between; }
+.lm-teams header strong { font:400 22px var(--display); text-transform:uppercase; }
+.lm-teams small,.lm-teams footer { color:var(--muted); font:var(--fs-micro) var(--mono); }
+.lm-teams footer { padding:9px 0 2px; }
+.lm-player { display:grid; grid-template-columns:20px minmax(0,1fr) minmax(0,auto) 52px; align-items:center; gap:7px; min-height:37px; border-bottom:1px solid var(--line-soft); overflow-wrap:anywhere; }
+.lm-player b,.lm-player em { font-size:var(--fs-mini); }
+.lm-player span { color:var(--muted); font-size:var(--fs-micro); }
+.lm-player i { font:500 var(--fs-micro) var(--mono); color:var(--bone); text-align:center; border-left:3px solid var(--player-color,var(--dim)); background:var(--panel-2); }
+.lm-player em { text-align:right; font-family:var(--mono); font-style:normal; }
+.lm-stream { display:block; padding:10px 18px; background:#211a29; color:#dec4ff; font-size:var(--fs-small); }
+@media(max-width:620px) {
+  .lm-head { position:relative; flex-wrap:wrap; padding:13px; gap:8px; }
+  .lm-info { flex-basis:100%; padding-right:52px; }
+  .lm-map { position:absolute; right:13px; top:15px; width:56px; }
+  .lm-title { flex-direction:column; align-items:flex-start; gap:6px; }
+  .lm-teams { grid-template-columns:1fr; }
+  .lm-teams section { padding:10px 13px; }
+  .lm-teams section:nth-child(even) { border-left:0; border-top:1px solid var(--line); }
+  .lm-player { min-height:32px; }
+}
