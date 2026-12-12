@@ -89,19 +89,6 @@ p { margin: 0; }
 [hidden] { display: none !important; }
 .is-resizing { overflow: clip; overflow-anchor: none; }
 
-/* Match each player's existing row across a reorder. In the clan section
-   only the data panels participate, keeping the toolbar live during a swap. */
-#rosterTable:not(:has(.player--open)) .lineup-row,
-#ledgerStats, #clanBreakdown, #clanFeed { view-transition-name: match-element; }
-#ledger { view-transition-name: none; }
-:is(#rosterTable, #ledger, #clanBreakdown, #clanFeed, .pf-mode-content)::view-transition {
-  pointer-events: none;
-}
-:is(#rosterTable, #ledger, #clanBreakdown, #clanFeed, .pf-mode-content)::view-transition-group(*) {
-  animation-duration: var(--panel-duration);
-  animation-timing-function: var(--ease);
-}
-
 :focus-visible { outline: 2px solid var(--red-bright); outline-offset: 3px; }
 ::selection { background: var(--red); color: #fff; }
 

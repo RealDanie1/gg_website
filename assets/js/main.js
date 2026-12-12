@@ -18,38 +18,8 @@
   var profileCounters = counterAnimation(".player--open");
   var clanCounters = counterAnimation("#ledgerStats");
 
-  // Keep the last painted stats visible through the swap. A burst of clicks
-  // during a transition needs only one more render, for the latest selection.
-  var statsTransitions = new Map();
-  function transitionStats(panel, render) {
-    var active = statsTransitions.get(panel);
-    if (active) {
-      active.next = render;
-      // Interrupt an in-progress dissolve instead of making a rapid selection
-      // wait for the full duration of the previous choice.
-      if (active.painted) active.transition.skipTransition();
-      return;
-    }
-    if (!panel.startViewTransition || motionPreference.matches) { render(false); return; }
-    var entry = { next: render };
-    statsTransitions.set(panel, entry);
-    entry.transition = panel.startViewTransition(function () {
-      var update = entry.next;
-      entry.next = null;
-      entry.painted = true;
-      if (panel.isConnected) update(true);
-    });
-    // skipTransition rejects ready even though the DOM update succeeds.
-    // Only the expected cancellation is harmless.
-    entry.transition.ready.catch(function (error) {
-      if (error.name !== "AbortError") throw error;
-    });
-    entry.transition.finished.finally(function () {
-      statsTransitions.delete(panel);
-      if (entry.next && panel.isConnected) transitionStats(panel, entry.next);
-    });
-  }
-
+  // Animate the live elements. A scoped view transition temporarily takes
+  // its table and buttons out of hit testing, losing clicks during a swap.
   // Read the visible height before a render, including any unfinished transition.
   // Release the previous animation before measuring the new, responsive layout.
   var panelAnimations = new Map(), panelTiming;
@@ -82,7 +52,10 @@
       end.height = to + "px";
       panel.classList.add("is-resizing");
     }
-    if (settle) { start.transform = "translateY(3px)"; end.transform = "none"; }
+    if (settle) {
+      start.transform = "translateY(3px)"; end.transform = "none";
+      start.opacity = 0.84; end.opacity = 1;
+    }
     playPanelAnimation(panel, start, end, onFinish);
   }
 
@@ -109,7 +82,6 @@
   if (motionPreference.addEventListener) motionPreference.addEventListener("change", function (event) {
     if (event.matches) {
       panelAnimations.forEach(function (animation) { animation.finish(); });
-      statsTransitions.forEach(function (entry) { entry.transition.skipTransition(); });
     }
   });
 
@@ -700,11 +672,9 @@
     if (state.feedReady || state.feedError) updateRosterStats();
   }
   function updateRosterStats() {
-    transitionStats($("#rosterTable"), function (snapshot) {
-      state.rosterLadder = requestedRoster.ladder;
-      state.rosterPeriod = requestedRoster.period;
-      renderRoster(!snapshot);
-    });
+    state.rosterLadder = requestedRoster.ladder;
+    state.rosterPeriod = requestedRoster.period;
+    renderRoster(true);
   }
   function rosterSelectionChanged() {
     return requestedRoster.ladder !== state.rosterLadder || requestedRoster.period !== state.rosterPeriod;
@@ -991,7 +961,7 @@
     positions.forEach(function (top, row) {
       var distance = top - row.getBoundingClientRect().top;
       if (!changedRows.has(row) && Math.abs(distance) < 1) return;
-      var start = { transform: "translateY(3px)" }, end = { transform: "none" };
+      var start = { opacity: 0.84 }, end = { opacity: 1 };
       // Move the keyed rows through small reorders. Crossing an open dossier
       // can span several screens, so keep that update local to each row.
       if (Math.abs(distance) >= 1 && Math.abs(distance) <= window.innerHeight && state.openPlayer == null) {
@@ -1150,7 +1120,7 @@
     if (!player) return;
     var content = $(".pf-mode-content", host);
     if (!requestedProfile) {
-      renderDossier(host, player, updateIdentity, false);
+      renderDossier(host, player, updateIdentity);
       return;
     }
     if (updateIdentity) requestedProfile.identity = true;
@@ -1158,17 +1128,14 @@
     content.setAttribute("aria-busy", "true");
     if ((!state.feedReady && !state.feedError) ||
         (!state.detailCache.has(player.profileId) && !state.detailFailed.has(player.profileId))) return;
-    transitionStats(content, function (snapshot) {
-      if (state.openPlayer !== player.profileId || !requestedProfile) return;
-      var selection = requestedProfile, previous = profileCounters.capture();
-      requestedProfile = null;
-      var modeChanged = state.profileLadder !== selection.ladder;
-      state.profileLadder = selection.ladder;
-      state.profilePeriod = selection.period;
-      renderDossier(host, player, selection.identity, snapshot);
-      profileCounters.animate(previous);
-      if (modeChanged) loadCountryTotals(selection.ladder);
-    });
+    var selection = requestedProfile, previous = profileCounters.capture();
+    requestedProfile = null;
+    var modeChanged = state.profileLadder !== selection.ladder;
+    state.profileLadder = selection.ladder;
+    state.profilePeriod = selection.period;
+    renderDossier(host, player, selection.identity);
+    profileCounters.animate(previous);
+    if (modeChanged) loadCountryTotals(selection.ladder);
   }
 
   function syncProfileControls(host, ladder, period) {
@@ -1178,13 +1145,13 @@
     });
   }
 
-  function renderDossier(host, player, updateIdentity, snapshot) {
+  function renderDossier(host, player, updateIdentity) {
     var content = $(".pf-mode-content", host);
     content.removeAttribute("aria-busy");
     // History and filter changes can arrive mid-disclosure. Measure the
     // full profile and its sections so both can continue from the visible frame.
     var opening = panelAnimations.has(host);
-    var motion = !snapshot && !motionPreference.matches && host.animate;
+    var motion = !motionPreference.matches && host.animate;
     var height = motion ? panelHeight(host) : null;
     var sections = ".pf-period-lead, .pf-chart, .pf-side, .pf-insights, .pf-tables > section";
     if (updateIdentity) sections += ", .pf-identity, .pf-scope";
@@ -1753,7 +1720,7 @@
     syncModes($("#ledgerTabs"), "data-ledger", ledgerSelection().ladder);
   }
 
-  function renderLedger(animate, tweenCounts) {
+  function renderLedger(animate) {
     var view = ledgerView();
     if (state.feedReady && view.selection) {
       view.ladder = view.selection.ladder;
@@ -1785,7 +1752,7 @@
       return;
     }
     ledgerModel = buildLedgerModel();
-    var previous = animate || tweenCounts ? clanCounters.capture() : null;
+    var previous = animate ? clanCounters.capture() : null;
     if (!previous) clanCounters.finish();
     var from = animate ? panelHeight(summary) : null;
     summary.innerHTML = summaryHTML(ledgerModel);
@@ -1795,18 +1762,11 @@
     renderFeed(animate);
   }
 
-  function updateLedgerStats() {
-    transitionStats($("#ledger"), function (snapshot) { renderLedger(!snapshot, true); });
-  }
-
   function setLedgerScope(ladder, period) {
     var selected = ledgerSelection();
     if (ladder === selected.ladder && period === selected.period) return;
     ledgerView().selection = { ladder: ladder, period: period };
-    if (!state.feedReady) { renderLedger(); return; }
-    renderLedgerTabs();
-    renderPeriod("ledger");
-    updateLedgerStats();
+    renderLedger(state.feedReady);
   }
 
   function renderLedgerMore() {
@@ -1869,14 +1829,12 @@
     if (!button || button.disabled || !ledgerModel) return;
     ledgerView().page += Number(button.dataset.page);
     state.openMatch = null;
-    transitionStats($("#clanFeed"), function (snapshot) {
-      var restoreFocus = e.detail === 0 && document.activeElement === button;
-      renderFeed(!snapshot);
-      if (restoreFocus && button.disabled) {
-        var available = $("#matchPages button:not(:disabled)");
-        if (available) available.focus({ preventScroll: true });
-      }
-    });
+    var restoreFocus = e.detail === 0 && document.activeElement === button;
+    renderFeed(true);
+    if (restoreFocus && button.disabled) {
+      var available = $("#matchPages button:not(:disabled)");
+      if (available) available.focus({ preventScroll: true });
+    }
   });
 
   /* Both full line-ups. The opponents are kept for this one panel —
@@ -2101,8 +2059,7 @@
     updateBreakdown();
   });
   function updateBreakdown() {
-    if (!ledgerModel) { renderBreakdown(false); return; }
-    transitionStats($("#clanBreakdown"), function (snapshot) { renderBreakdown(!snapshot); });
+    renderBreakdown(Boolean(ledgerModel));
   }
   $("#breakdownSort").addEventListener("change", function (e) {
     var view = ledgerView(); view.sort = e.target.value; view.showAll = false;

@@ -116,8 +116,9 @@ function press(host, attribute, value) {
   handlers.forEach(fn => fn({ target, detail: 1 }));
 }
 const requests = [];
+const motion = { matches: true };
 const context = { document, console, Date, Map, Set,
-  location: { hash: "", protocol: "https:" }, addEventListener() {}, matchMedia: () => ({ matches: true }),
+  location: { hash: "", protocol: "https:" }, addEventListener() {}, matchMedia: () => motion,
   fetch: async url => {
     const name = url.replace(/^data\/public\//, "");
     assert.ok(Object.hasOwn(blobs, name), "Unexpected request: " + url);
@@ -355,3 +356,25 @@ listeners.get("#clanFeed/click")[0]({ target: { closest: () => matchButton } });
 assert.match(matchPanel.innerHTML, /Team 1<\/span><em>Won<\/em>/);
 assert.match(matchPanel.innerHTML, /Team 2<\/span><\/p>/, "Conflicting results leave the team outcome undecided");
 assert.match(matchPanel.innerHTML, /Team 3<\/span><\/p>/, "Partial results leave the team outcome undecided");
+
+// A scoped browser transition removes the captured subtree from hit testing.
+// The next click must reach the live row even before an animation finishes.
+motion.matches = false;
+for (const selector of ["#rosterTable", ".pf-mode-content", "#ledger", "#clanBreakdown", "#clanFeed"]) {
+  element(selector).startViewTransition = () => assert.fail("Interactive controls unavailable during transition: " + selector);
+}
+press("#rosterTable", "data-lineup-row", "7"); // Close the previous profile.
+press("#ladderSwitch", "data-ladder", "rm_team");
+press("period", "data-period", "all");
+press("#rosterTable", "data-lineup-row", "7");
+expectProfile(11, 5, 4, 15);
+press("#rosterTable", "data-profile-period", "30");
+expectProfile(9, 4, 3, 13);
+press("clanPeriod", "data-period", "90");
+press("#matchPages", "data-page", "1");
+assert.equal(element("#matchPageLabel").textContent, "2 / 2");
+press("#breakdownViews", "data-view", "map");
+press("#breakdownViews", "data-view", "duos");
+press("#clanBreakdown", "data-duo-row", "7|9");
+assert.equal(duoMetric("matches"), 4);
+console.log("PASS: rapid filter, profile, pagination and duo actions keep interactive controls available.");
