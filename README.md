@@ -25,12 +25,16 @@ The roster and clan statistics each keep their own game mode and date range. Pla
 
 - **Period controls:** 30 days, 90 days, Year (365 days), All. Each period ends at the server snapshot date. The complete saved clan feed loads once when the page opens, and all four date windows are prepared in memory. Switching periods shows the stored data immediately without another request or a period-loading state. A selection made during the initial history load is applied when that load finishes. Incomplete source history is labelled and a failed history load offers a retry. All means all recorded history available from the source, not guaranteed complete career coverage.
 - **Roster:** the default sort is current Elo, highest first. Use the column headings or the mobile sort menu to order by player, country, Elo, Elo change, matches or period win rate. Missing values sort last. Elo comes from the ladder snapshot. The other match figures follow the selected mode and period. Matches include recorded appearances with unknown results. W–L, win rate and last five use decided matches against human players, newest first for form. Elo change sums the recorded adjustments in those decided games. The adjacent sparkline shows up to 20 recorded ratings. Last played uses the ladder's last-match date with a match-history fallback.
-- **Player profiles** open with six headline figures and national and world ranks. The match count, win rate, Elo change, chart, recent results and breakdowns follow the profile’s mode and period. Current Elo, peak Elo, career win rate and ranks describe the selected ladder. Each breakdown totals every eligible match and shows its eight most-played entries. All available ladder buttons appear directly in both toolbars. The six headline figures count between values. The chart and tables resize when filters change or saved history arrives.
+- **Player profiles** show total matches alongside the number of decided human games used for the record and win rate. The period also governs Elo change, rating history, the last five results and all breakdowns. Current Elo, peak Elo, career win rate and both ranks describe the selected ladder.
+  - **Rating history** starts in By game. Each recorded rating in the selected window gets an equal step. By date shows calendar gaps. Hover or tap to inspect a point. Use the arrow keys to step between ratings, Home and End to jump to the first and last, and Escape to dismiss the readout. The graph samples high and low points for long histories but keeps every rating accessible. The ladder can supply a different number of rating points than the match feed.
+  - **Win rate by length** groups timed, decided human games by elapsed time before rounding. The boundaries are 20 and 40 minutes. Time played, average and longest use this same sample. Best win streak includes untimed decisions and counts consecutive wins within the selected period.
+  - **GG teammates** counts same-team games with a known team and matching results, grouped by profile ID. A match with two GG teammates counts once for each. On 1v1 ladders the panel instead shows the player's record against each known opposing civilisation.
+  - **Show all** expands the three most frequent teammates or opponent civilisations and the eight most played own civilisations or maps. Map and pick totals include all known entries even while folded.
 - **Clan statistics** puts one record above the breakdown table and paginated match history. The default team view compares duos by matches, W–L, win rate and recent form. Solo ladders open on maps. The other breakdowns cover civilisation picks, game formats and opponent countries. The activity bars divide the selected range into 24 equal intervals.
 - **Duos** open with the clan’s mode and period. Changing either filter in a duo updates its record, best win streak, activity, breakdowns and shared match history. All duos returns to the clan selection and its table order. The civilisation pairing table has one column per player. Headline matches and win rate count between values on a filter change. The match rows expand to show both teams.
-- **Motion:** Roster rows, profile and match disclosures, breakdowns, and match pages use the same 260 ms transition. Reduced-motion preferences apply immediately. Folding a long list or switching to a lower row keeps the activated control in view.
-- **Freshness:** the roster and ledger show the last successful server refresh date. Period and chart windows end at that date.
-- **Cities:** use the arrows to browse, the city title to open the picker, and the screen or front-row control to zoom in. The gallery also supports swiping and keyboard navigation.
+- **Motion:** Switching a filter keeps the current stats visible until the selected data is ready. Roster rows, player profiles and clan tables transition locally over 260 ms. Rapid selections settle on the latest choice, and reduced motion applies the ready results immediately. Folding a long list or switching to a lower row keeps the activated control in view.
+- The roster and clan statistics display the selected date range. Period and chart windows end at the last successful server refresh.
+- **Cities** supports arrows, swiping and keyboard navigation. The city title opens the picker. Click the screen or press F with the gallery focused to switch to the front row. The most recent selection takes priority while images load.
 
 ## Counting rules
 
@@ -56,7 +60,7 @@ The roster and clan statistics each keep their own game mode and date range. Pla
 | `assets/js/main.js` | Rendering and interactions |
 | `assets/js/discord.js` | Stored Discord widget |
 | `tools/update.mjs` | Server-only incremental API -> SQLite; `--full` rechecks all history |
-| `tools/build.mjs` | SQLite -> public JSON, restoring artwork and exporting the complete clan feed |
+| `tools/build.mjs` | SQLite -> public JSON with a shared match feed and artwork dictionary |
 | `tools/store.mjs` | SQLite schema, seed migration and atomic commits |
 | `tools/package.mjs` | Publishable assets and JSON -> `dist/` |
 | `tools/test-store.mjs` | Offline refresh, failure and transaction checks |
@@ -65,7 +69,9 @@ The roster and clan statistics each keep their own game mode and date range. Pla
 | `tools/test-duos.mjs` | Duo form, win runs, map records and assigned civ-combination checks |
 | `tools/test-player-scope.mjs` | Roster, player and duo filters, deferred history and displayed statistics |
 
-The visual identity uses black, bone and red, Bebas Neue headings, Inter body/data labels and selected IBM Plex Mono metadata. Win/loss indicators include W/L text. Gallery stories in `data.js` are flavour copy, not verified build credits.
+The visual identity uses black, bone and red. [Bebas Neue](https://github.com/google/fonts/tree/main/ofl/bebasneue) headings, [Inter](https://github.com/google/fonts/tree/main/ofl/inter) text and [IBM Plex Mono](https://github.com/google/fonts/tree/main/ofl/ibmplexmono) labels use local WOFF2 subsets from Google Fonts. Each family in `assets/fonts/` includes its own `OFL.txt`. Win/loss indicators include W/L text.
+
+Player notes in `data.js` accept an `"id:12345"` key or an exact in-game name. IDs take precedence and keep notes with a renamed player. Duos use current roster names and match details retain historical names. Gallery stories are flavour copy, not verified build credits.
 
 About us uses the supplied gameplay screenshot in `assets/img/about-battle.webp`, with a light CSS blur and dark fades behind the copy. The four values form open columns on desktop, a two-column layout on tablets and numbered rows on mobile.
 
@@ -79,9 +85,13 @@ node tools/package.mjs      # prepare the publishable website
 
 `data/gg.sqlite` is the durable database. It contains deduplicated matches and JSON documents for roster, identities, player details, artwork, countries, metadata and the Discord widget. Existing committed `data/raw/` files seed the first database offline, preserving 9,038 saved matches and their original September 4, 2026 timestamp. Seed files are migration input, not the ongoing store. Override the database location with `GG_DATABASE_PATH` when needed.
 
-Updates fetch current ladders, cards and player details, then walk each account’s new matches until a previously saved, completed page is reached. New members get a complete recorded-history walk. Rate limits use retries and backoff; requests have timeouts. A missing required response, malformed payload or history page limit aborts the refresh before its single SQLite transaction. Optional country totals may be omitted and Discord can retain its separately dated snapshot. A failed scheduled run does not deploy, so visitors keep the previous successful site.
+Updates merge paginated ladders for both tags by profile ID, load cards in batches and check each player's profile. Each account's match walk stops at a page of completed games already saved for that player before the refresh. New members get a complete recorded-history walk. An older response cannot reopen a finished match. Requests use timeouts and retry with backoff. An incomplete ladder, repeated page, malformed required response or history page limit aborts the refresh before its single SQLite transaction. Optional country totals may be omitted and Discord can retain its separately dated snapshot. A failed scheduled run leaves the previous site available.
 
-`data/public/` contains JSON files and matching `.js` snapshot copies for direct-file previews. The browser loads `feed.json` once on page open so every period is ready; heavier individual player files remain deferred until a dossier opens. `data/public/` and `dist/` are generated and ignored by Git. Only `dist/` is published: it contains `index.html`, assets and public JSON, excluding the SQLite database, raw seed, source tools and Git files.
+`data/public/` contains JSON files and matching `.js` copies for direct-file previews. The browser loads `feed.json` once and prepares the date windows locally. Each match is stored once and uses a shared dictionary for map and civilisation artwork. Opening a dossier calls `AOE.fetchPlayerProfile` for the player's details and ratings. `AOE.fetchPlayerDetail` and `AOE.fetchFullHistory` reconstruct the original match rows from the same feed.
+
+The browser drops failed or malformed responses so a retry can read the corrected file. A feed or player timestamp from a different refresh prompts a page reload to avoid combining two snapshots. Packaging checks the timestamps, roster and match counts before replacing the previous preview.
+
+`data/public/` and `dist/` are generated and ignored by Git. Only `dist/` is published. It contains `index.html`, assets and public snapshot files, excluding the SQLite database, raw seed, source tools and Git files.
 
 ## GitHub Pages publication
 

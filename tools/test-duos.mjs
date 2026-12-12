@@ -36,5 +36,9 @@ assert.equal(story.combinations.length, 2, 'Swapping player civ assignments crea
 assert.equal(story.combinations[0].games, 4);
 assert.equal(story.combinations[0].civs.find(civ => civ.profileId === 1).name, 'Franks');
 assert.equal(story.combinations[0].civs.find(civ => civ.profileId === 2).name, 'Teutons');
+const renamed = fixtureAPI.warband(duoGames, 2, new Map([[1, 'Aaron']]))[0];
+assert.deepEqual(Array.from(renamed.players, p => p.name), ['Aaron', 'Alpha']);
+assert.equal(renamed.combinations[0].civs.find(civ => civ.profileId === 1).name, 'Franks');
+assert.equal(duoGames[0].members[0].name, 'Zulu', 'A current name must leave the historical match untouched');
 assert.equal(fixtureAPI.warband([duoGame(1, false), duoGame(2, false)], 2)[0].bestRun, 0);
 console.log('PASS: duo chronology, form, win runs, map records, assigned civ combinations and exclusions.');

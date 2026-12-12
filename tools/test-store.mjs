@@ -49,9 +49,26 @@ try {
     mapName: "Arabia",
     teams: [{ players: [first, second].map(member => ({ profileId: member.profileId, name: member.name, team: 1, won: null, civName: "Malians" })) }]
   };
+  const badMatch = async url => new URL(url).pathname.endsWith('/matches')
+    ? response({ matches: [{ ...newMatch, teams: [{ players: [{ profileId: first.profileId, won: "false" }] }] }] })
+    : failureFetch(url);
+  await assert.rejects(update({ databasePath, fetcher: badMatch }), /Invalid result/);
+  const badRoster = async () => response({ players: [entry(first)], total: 2 });
+  await assert.rejects(update({ databasePath, fetcher: badRoster }), /Incomplete leaderboard/);
+  const shortRoster = async () => response({ players: [entry(first)], perPage: 1 });
+  await assert.rejects(update({ databasePath, fetcher: shortRoster }), /Incomplete leaderboard/);
+  const loopingMatches = async url => new URL(url).pathname.endsWith('/matches')
+    ? response({ perPage: 1, matches: [newMatch] }) : failureFetch(url);
+  await assert.rejects(update({ databasePath, fetcher: loopingMatches }), /Repeated match page/);
+  store = await openStore(databasePath);
+  assert.deepEqual(store.getJson("meta.json"), originalMeta, "A malformed response cannot advance the snapshot");
+  store.close();
   const requests = [];
   const sharedPage = Array.from({ length: 300 }, (_, index) => ({ ...newMatch, matchId: newMatchId + index }));
-  const exclusiveMatch = { ...newMatch, matchId: newMatchId + 300, teams: [{ players: [newMatch.teams[0].players[1]] }] };
+  const exclusiveMatch = { ...newMatch, matchId: newMatchId + 300, teams: [
+    { teamId: 3, players: [{ ...newMatch.teams[0].players[1], team: undefined, ratingDiff: "0" }] },
+    { players: [{ profileId: -1, name: "Computer", status: "ai" }] }
+  ] };
   const successFetch = async url => {
     requests.push(url);
     const parsed = new URL(url);
@@ -60,15 +77,21 @@ try {
       if (parsed.searchParams.has("country")) return response({ total: 123 });
       const tag = parsed.searchParams.get("clan");
       assert.ok(["lggl", "ggʹ"].includes(tag));
-      const members = tag === "ggʹ" ? [first, second] : roster.filter(member => member !== second);
-      return response({ players: members.map(entry) });
+      if (tag === "ggʹ") {
+        const member = parsed.searchParams.get("page") === "1" ? first : second;
+        return response({ players: [{ ...entry(member), profileId: String(member.profileId) }], total: 2 });
+      }
+      return response({ players: roster.filter(member => member !== second).map(entry) });
     }
     if (parsed.pathname.endsWith("/profiles")) return response({ profiles: roster.map(profile) });
     if (parsed.pathname.includes("/profiles/")) return response(profile(roster.find(member => String(member.profileId) === parsed.pathname.split("/").pop())));
     if (parsed.pathname.endsWith("/matches")) {
       const id = Number(parsed.searchParams.get("profile_ids"));
       const page = Number(parsed.searchParams.get("page"));
-      if ([first.profileId, second.profileId].includes(id) && page === 1) return response({ matches: sharedPage });
+      if (id === first.profileId && page === 1) return response({ matches: sharedPage });
+      if (id === second.profileId && page === 1) {
+        return response({ perPage: 2, matches: sharedPage.slice(0, 2).map(match => ({ ...match, finished: null })) });
+      }
       return response({ matches: id === second.profileId && page === 2 ? [exclusiveMatch] : [] });
     }
     throw new Error("Unexpected fixture URL: " + url);
@@ -78,6 +101,13 @@ try {
   assert.equal(store.loadMatches().size, originalMatches.size + 301, "Shared matches are stored once, and later exclusive matches are retained");
   assert.deepEqual(new Set(store.getJson("roster.json").map(member => member.profileId)), new Set(roster.map(member => member.profileId)));
   assert.equal(store.loadMatches().get(String(newMatchId)).players[0].won, null, "Unknown results survive SQLite round trips");
+  assert.equal(store.loadMatches().get(String(newMatchId)).finished, newMatch.finished, "An older response cannot reopen a finished game");
+  const exclusive = store.loadMatches().get(String(exclusiveMatch.matchId));
+  assert.equal(exclusive.players[0].team, 3, "Use a supplied team id when the player omits it");
+  assert.equal(exclusive.players[0].ratingDiff, 0);
+  assert.equal(exclusive.players[1].team, null, "An array position is not a recorded team");
+  assert.equal(exclusive.players[1].isAI, true, "AI status is independent of the displayed name");
+  assert.equal(requests.filter(url => url.includes("/leaderboards/") && url.includes("page=2&")).length, 3);
   assert.notEqual(store.getJson("meta.json").updatedAt, originalMeta.updatedAt);
   assert.ok(Object.values(store.getJson("meta.json").players).every(player => player.historyComplete));
   assert.equal(store.getJson("discord.json").payload, null, "Disabled widgets clear stale presence");

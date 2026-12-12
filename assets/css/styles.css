@@ -38,8 +38,8 @@
   --loss:       var(--red);
   --loss-ink:   #fff;
 
-  --display: "Bebas Neue", "Arial Narrow", Impact, sans-serif;
-  --mono:    "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --display: "Bebas Neue", "Condensed fallback", "Arial Narrow", Impact, sans-serif;
+  --mono:    "IBM Plex Mono", "Mono fallback", ui-monospace, "SFMono-Regular", Consolas, monospace;
   --sans:    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* Type floor. Nothing on the page sits below --fs-micro; under about
@@ -56,6 +56,7 @@
   --gutter: clamp(1.15rem, 4vw, 3rem);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --panel-duration: 260ms;
+  --header-height: 76px;
 }
 
 /* ---------- reset ---------- */
@@ -88,6 +89,19 @@ p { margin: 0; }
 [hidden] { display: none !important; }
 .is-resizing { overflow: clip; overflow-anchor: none; }
 
+/* Match each player's existing row across a reorder. In the clan section
+   only the data panels participate, keeping the toolbar live during a swap. */
+#rosterTable:not(:has(.player--open)) .lineup-row,
+#ledgerStats, #clanBreakdown, #clanFeed { view-transition-name: match-element; }
+#ledger { view-transition-name: none; }
+:is(#rosterTable, #ledger, #clanBreakdown, #clanFeed, .pf-mode-content)::view-transition {
+  pointer-events: none;
+}
+:is(#rosterTable, #ledger, #clanBreakdown, #clanFeed, .pf-mode-content)::view-transition-group(*) {
+  animation-duration: var(--panel-duration);
+  animation-timing-function: var(--ease);
+}
+
 :focus-visible { outline: 2px solid var(--red-bright); outline-offset: 3px; }
 ::selection { background: var(--red); color: #fff; }
 
@@ -105,7 +119,7 @@ p { margin: 0; }
 .stat-count > .stat-count__frame {
   position: absolute;
   inset-block-start: 0;
-  inset-inline-end: 0;
+  inset-inline-start: 0;
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -232,7 +246,7 @@ h1, h2, h3 {
 }
 .header__inner {
   display: flex; align-items: center; gap: 1.5rem;
-  height: 76px;
+  height: var(--header-height);
 }
 .header__brand { display: flex; align-items: center; gap: 0.9rem; margin-right: auto; }
 .header__brand img { width: 38px; height: 38px; object-fit: contain; }
@@ -253,6 +267,12 @@ h1, h2, h3 {
 .nav a::before { content: "/"; color: var(--red); opacity: 0.55; }
 .nav a:hover, .nav a.is-active { color: var(--bone); }
 .nav a.is-active::before { opacity: 1; }
+.nav a.is-active { position: relative; }
+.nav a.is-active::after {
+  content: ""; height: 1px; background: var(--red-bright); position: absolute;
+  left: calc(.9rem + 1.15em); right: .9rem; bottom: .28rem;
+}
+main :is(button, a, select, [tabindex]):focus { scroll-margin-block-start: calc(var(--header-height) + .75rem); }
 
 /* A quiet Discord link stays beside the navigation on every screen size. */
 .header__discord {
@@ -286,7 +306,7 @@ h1, h2, h3 {
 }
 .hero__scene {
   position: absolute; inset: -3% -3% -3% -3%; z-index: -3;
-  /* 72% rather than `right`: on wide viewports the plate fills by width and
+  /* 56% rather than `right`: on wide viewports the plate fills by width and
      this does nothing, but on phones the crop is a narrow vertical slice —
      pinning it right landed on blank palace wall, this lands on the banner tower. */
   background: var(--hero-image) 56% center / cover no-repeat;
@@ -300,6 +320,7 @@ h1, h2, h3 {
     linear-gradient(to bottom, rgba(5, 6, 7, 0.7) 0%, transparent 28%, transparent 62%, var(--black) 99%);
 }
 .hero__embers { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.hero__embers.is-paused i { animation-play-state: paused; }
 
 .hero__content { padding-block: 9rem 7rem; max-width: 40rem; }
 .hero h1 { font-size: clamp(3.2rem, 9vw, 7rem); }
@@ -320,7 +341,7 @@ h1, h2, h3 {
   width: 74px; height: 2px; background: var(--red);
   margin: 1.9rem 0 1.7rem;
 }
-.hero__body { max-width: 44ch; color: var(--muted); }
+.hero__body { max-width: 27.75rem; min-height: 3.2em; color: var(--muted); }
 .hero__actions { margin-top: 2.4rem; display: flex; flex-wrap: wrap; gap: 0.9rem; }
 
 /* embers */
@@ -426,7 +447,7 @@ h1, h2, h3 {
   font-family: var(--mono); font-size: var(--fs-small); letter-spacing: 0.12em; text-transform: uppercase;
 }
 
-.chart-wrap { position: relative; margin-top: 0.9rem; }
+.chart-wrap { position: relative; margin-top: 0.9rem; touch-action: pan-y pinch-zoom; }
 .chart-wrap:focus-visible { outline: 2px solid var(--red-bright); outline-offset: 4px; }
 .chart { width: 100%; height: auto; display: block; overflow: visible; }
 .chart-grid { stroke: rgba(240, 238, 232, 0.07); stroke-width: 1; }
@@ -450,14 +471,14 @@ h1, h2, h3 {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.1rem 0.45rem;
   padding: 0.45rem 0.65rem;
   background: var(--black-2); border: 1px solid var(--line);
-  white-space: nowrap; pointer-events: none;
+  width: max-content; max-width: 100%; pointer-events: none;
 }
 .chart-tip b { font-family: var(--display); font-size: 1.15rem; letter-spacing: 0.03em; }
 .chart-tip i, .chart-tip em {
   font-style: normal; font-family: var(--mono); font-size: var(--fs-micro); letter-spacing: 0.08em;
 }
 .chart-tip i.up { color: var(--win); }
-.chart-tip i.down { color: var(--loss); }
+.chart-tip i.down { color: var(--red-light); }
 .chart-tip em { width: 100%; color: var(--dim); }
 .chart-empty { padding: 2.5rem 0; color: var(--dim); font-size: 0.9rem; }
 
@@ -499,7 +520,7 @@ h1, h2, h3 {
    both sides of the same custom game. */
 .feed-row__mark.n { border-color: var(--line-soft); color: var(--dim); }
 .feed-row__who { min-width: 0; }
-.feed-row__who b { display: block; font-weight: 500; font-size: 0.92rem; }
+.feed-row__who b { display: block; font-weight: 500; font-size: 0.92rem; overflow-wrap: anywhere; }
 .feed-row__who em {
   display: block; font-style: normal;
   font-family: var(--mono); font-size: var(--fs-micro); color: var(--dim);
@@ -534,7 +555,7 @@ h1, h2, h3 {
 }
 .side__head em { font-style: normal; }
 .side--won .side__head em  { color: var(--win); }
-.side--lost .side__head em { color: var(--loss); }
+.side--lost .side__head em { color: var(--red-light); }
 
 .side__player {
   display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto;
@@ -545,7 +566,7 @@ h1, h2, h3 {
 .side__blank { width: 22px; height: 22px; border: 1px solid var(--line-soft); }
 .side__player b {
   font-weight: 400; font-size: 0.88rem; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  grid-column: 2; overflow-wrap: anywhere;
 }
 .side__player--ours b { font-weight: 600; color: var(--bone); }
 .side__player em, .side__player i {
@@ -553,7 +574,7 @@ h1, h2, h3 {
 }
 .side__player i span { margin-left: 0.4rem; }
 .side__player .up { color: var(--win); }
-.side__player .down { color: var(--loss); }
+.side__player .down { color: var(--red-light); }
 
 
 /* ---------- load more ---------- */
@@ -614,28 +635,36 @@ h1, h2, h3 {
 }
 
 @media (max-width: 820px) {
-  .burger { display: flex; }
+  .burger { display: flex; order: 1; }
   .header__inner { gap: 0.75rem; }
   .nav {
-    position: fixed; inset: 76px 0 auto 0;
+    position: fixed; inset: var(--header-height) 0 auto 0;
+    max-height: calc(100dvh - var(--header-height));
+    overflow-y: auto; overscroll-behavior: contain;
     flex-direction: column; align-items: stretch; gap: 0;
     padding: 0.75rem var(--gutter) 1.75rem;
     background: rgba(5, 6, 7, 0.98);
     backdrop-filter: blur(18px);
     border-bottom: 1px solid var(--line);
-    transform: translateY(-115%);
+    transform: translateY(-.65rem);
+    opacity: 0;
+    pointer-events: none;
     visibility: hidden;
-    transition: transform var(--panel-duration) var(--ease), visibility var(--panel-duration);
+    transition: transform var(--panel-duration) var(--ease), opacity .18s, visibility .18s;
   }
-  .nav.is-open { transform: none; visibility: visible; }
+  .nav.is-open { transform: none; opacity: 1; pointer-events: auto; visibility: visible; }
   .nav a { padding: 1rem 0; font-size: 0.9rem; border-bottom: 1px solid var(--line-soft); }
+  .nav a.is-active::after { left: 0; right: 0; bottom: -1px; }
 
   .hero__content { padding-block: 7.5rem 6rem; }
 }
 
 @media (max-width: 560px) {
-  .header__inner { height: 64px; }
-  .nav { inset-block-start: 64px; }
+  :root { --header-height: 64px; }
+  .hero h1 { font-size: clamp(3.75rem, 17vw, 5rem); }
+  .hero__body { color: #c3c2bc; }
+  .hero__actions { display: grid; width: min(100%, 17.5rem); gap: .75rem; }
+  .hero__actions .button { justify-content: center; }
   .avatar { width: 28px; height: 28px; }
   .about { padding-block: 4.5rem; }
   .about__scene { height: 42rem; bottom: auto; }
@@ -653,9 +682,14 @@ h1, h2, h3 {
   .value h3 { font-size: 1.65rem; margin-bottom: 0.5rem; }
   .warcry { margin-top: 1.5rem; }
 
-  /* The civ icon carries the same information as the name here. */
-  .side__player { grid-template-columns: 22px minmax(0, 1fr) auto; }
-  .side__player em { display: none; }
+  .footer__inner { gap: 1rem; padding-block: 1.6rem; }
+  .footer nav { gap: .25rem 1.15rem; }
+  .footer nav a { display: inline-flex; align-items: center; min-height: 42px; }
+}
+
+/* Keep space for the blurb supplied by data.js before the first paint. */
+@media (max-width: 465px) {
+  .hero__body { min-height: 4.8em; }
 }
 
 /* ---------- motion preferences ---------- */
@@ -668,6 +702,7 @@ h1, h2, h3 {
   }
   .reveal { opacity: 1; transform: none; }
   .hero__embers { display: none; }
+  .hero__scene { transform: none; }
   .button--discord::before { display: none; }
   .button--discord:is(:hover, :focus-visible),
   .button--discord:is(:hover, :focus-visible) .arrow { transform: none; }

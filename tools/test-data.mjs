@@ -36,6 +36,9 @@ assert.equal(feed.games.length, 8, 'Shared games remain one match');
 assert.equal(feed.rows.find(r => r.matchId === 1).won, null, 'Unknown appearance is not a loss');
 assert.equal(feed.games[0].members[0].won, null, 'Unknown teammate result stays unknown');
 const pairs = fixtureAPI.warband(feed.games, 1);
+assert.deepEqual(Array.from(fixtureAPI.form([
+  { won: null }, { won: false, vsAI: true }, { won: true }, { won: false }
+])), ['W', 'L'], 'Missing results and AI games are never losses in recent form');
 assert.equal(pairs.find(p => p.key === '1|2').games, 2, 'Only agreed, decided human team results count');
 assert.equal(pairs.find(p => p.key === '1|2').winRate, 50);
 assert.equal(pairs.find(p => p.key === '2|3').games, 1, 'An unknown earlier teammate must not suppress other valid pairs');
@@ -49,7 +52,7 @@ const filesAPI = apiFor(async url => {
 });
 const roster = JSON.parse(await readFile(path.join(root, 'data/public/roster.json'), 'utf8'));
 const meta = JSON.parse(await readFile(path.join(root, 'data/public/meta.json'), 'utf8'));
-const all = (await filesAPI.fetchClanFeed(roster.map(p => p.profileId))).games;
+const { games: all, rows: appearances } = await filesAPI.fetchClanFeed(roster.map(p => p.profileId));
 assert.equal(all.length, meta.matches);
 assert.equal(new Set(all.map(g => g.matchId)).size, all.length, 'Snapshot contains unique matches');
 assert.equal((await filesAPI.fetchClanFeed(roster.map(p => p.profileId))).games.length, meta.matches);
@@ -57,9 +60,18 @@ assert.equal(fileLoads.filter(url => url.endsWith('/feed.json')).length, 1, 'Com
 assert.ok(!fileLoads.some(url => url.includes('/feed/')), 'Periods do not walk feed pages');
 const database = await openStore();
 const raw = [...database.loadMatches().values()];
+const images = database.getJson('images.json');
 database.close();
+assert.ok(all.every((g, index) => !index || Date.parse(all[index - 1].date) >= Date.parse(g.date)), 'Newest match comes first');
+for (const game of all) {
+  assert.equal(game.mapImage, images.maps[game.map] || null, 'Map art survives dictionary lookup');
+  for (const player of game.lineup) {
+    assert.equal(player.civImage, images.civs[player.civ] || null, 'Civilisation art survives dictionary lookup');
+  }
+}
+assert.ok(!fileLoads.some(file => file.includes('/players/')), 'Feed never downloads player histories');
 for (const days of [30, 90, 365]) {
-  const end = new Date('2026-09-05T00:00:00Z').getTime();
+  const end = Date.parse(meta.updatedAt);
   const start = end - days * 86400000;
   const ids = new Set(roster.map(p => p.profileId));
   const expected = raw.filter(m => ['rm_team', 'rm_1v1'].includes(m.ladder) && m.players.some(p => ids.has(p.profileId)) && new Date(m.finished || m.started).getTime() >= start && new Date(m.finished || m.started).getTime() <= end).length;
@@ -92,12 +104,59 @@ const history = await filesAPI.fetchFullHistory(roster[0].profileId);
 assert.equal(dossier.storedMatches, history.length);
 assert.equal(dossier.matches.length, Math.min(300, history.length));
 assert.ok(dossier.historyComplete, 'Seed player coverage stays available');
+for (const { profileId } of roster) {
+  const published = JSON.parse(await readFile(path.join(root, 'data/public/players', profileId + '.json'), 'utf8'));
+  assert.equal(published.updatedAt, meta.updatedAt);
+  assert.equal(published.matches, undefined, 'Player files should not duplicate the match feed');
+  const rows = appearances.filter(row => row.profileId === profileId);
+  assert.equal(published.storedMatches, rows.length);
+  const actual = await filesAPI.fetchFullHistory(profileId);
+  assert.equal(actual.length, rows.length);
+  rows.forEach(({ profileId, playerName, matchId, ...row }, index) => {
+    assert.deepEqual({ ...actual[index] }, { id: matchId, ...row },
+      'Per-player API must preserve each match, result and rating for ' + profileId);
+  });
+}
+assert.equal(fileLoads.filter(url => url.endsWith('/feed.json')).length, 1, 'Full histories reuse the clan feed');
 assert.equal((await filesAPI.fetchClanFeed([])).games.length, 0);
 let truncated = true;
 const incompleteAPI = apiFor(async url => ({ ok: true, json: async () => url.endsWith('meta.json') ? { matches: 2 } : { matches: fixtures.slice(0, truncated ? 1 : 2) } }));
 await assert.rejects(incompleteAPI.fetchClanFeed([1]), /history is incomplete/, 'A truncated feed must not claim complete period coverage');
 truncated = false;
 assert.equal((await incompleteAPI.fetchClanFeed([1])).games.length, 2, 'Retry must reread a previously truncated snapshot');
+const responses = {
+  'meta.json': [null, { matches: 2, members: 1, updatedAt: fixtures[0].finished, clanTag: 'gg', ladders: [] }],
+  'roster.json': [[{ profileId: 7 }], [{ profileId: 7, name: 'Birch', ladders: { rm_team: null } }],
+    [{ profileId: 7, name: 'Birch', ladders: {} }]],
+  'players/7.json': [
+    { detail: { profileId: 8 }, storedMatches: 0 },
+    { detail: { profileId: 7, name: 'Birch' }, storedMatches: 0 }
+  ],
+  'feed.json': [
+    { matches: [fixtures[0], fixtures[0]] },
+    { matches: [fixtures[0], match(2, [member(1, true), member(1, true)])] },
+    { matches: [fixtures[0], match(2, [member(1, 'false')])] },
+    { updatedAt: '2027-01-01T00:00:00Z', matches: fixtures.slice(0, 2) },
+    { matches: fixtures.slice(0, 2) }
+  ]
+};
+const retryAPI = apiFor(async url => ({ ok: true, json: async () => {
+  const versions = responses[url.slice('data/public/'.length)];
+  return versions.length > 1 ? versions.shift() : versions[0];
+} }));
+await assert.rejects(retryAPI.fetchRoster('gg', []), /unavailable/);
+await assert.rejects(retryAPI.fetchRoster('gg', []), /Invalid stored roster/);
+await assert.rejects(retryAPI.fetchRoster('gg', []), /Invalid stored roster/, 'Missing board data must offer a roster retry');
+assert.equal((await retryAPI.fetchRoster('gg', []))[0].profileId, 7);
+await assert.rejects(retryAPI.fetchPlayerProfile(7), /unavailable/);
+assert.equal((await retryAPI.fetchPlayerProfile(7)).name, 'Birch');
+assert.equal(responses['feed.json'].length, 5, 'Ratings work independently even if history is unavailable');
+await assert.rejects(retryAPI.fetchClanFeed([1]), /Invalid stored match/, 'A duplicate may have replaced a missing game');
+await assert.rejects(retryAPI.fetchClanFeed([1]), /Invalid stored match/, 'An account cannot play the same match twice');
+await assert.rejects(retryAPI.fetchClanFeed([1]), /Invalid stored match/, 'String results must never be treated as wins');
+await assert.rejects(retryAPI.fetchClanFeed([1]), { name: 'SnapshotChanged' });
+assert.equal((await retryAPI.fetchClanFeed([1])).games.length, 2);
+console.log('PASS: independent rating files, shared artwork, version checks, malformed snapshots and retries.');
 const partialAPI = apiFor(async url => ({ ok: true, json: async () => url.endsWith('meta.json') ? { matches: fixtures.length, historyComplete: false } : { matches: fixtures } }));
 assert.equal((await partialAPI.fetchClanFeed([1])).historyComplete, false, 'Incomplete source history stays labelled even after the saved feed is fully loaded');
 const emptyAPI = apiFor(async url => ({ ok: true, json: async () => url.endsWith('meta.json') ? { matches: 0, historyComplete: true } : { matches: [] } }));

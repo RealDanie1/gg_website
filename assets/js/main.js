@@ -18,6 +18,38 @@
   var profileCounters = counterAnimation(".player--open");
   var clanCounters = counterAnimation("#ledgerStats");
 
+  // Keep the last painted stats visible through the swap. A burst of clicks
+  // during a transition needs only one more render, for the latest selection.
+  var statsTransitions = new Map();
+  function transitionStats(panel, render) {
+    var active = statsTransitions.get(panel);
+    if (active) {
+      active.next = render;
+      // Interrupt an in-progress dissolve instead of making a rapid selection
+      // wait for the full duration of the previous choice.
+      if (active.painted) active.transition.skipTransition();
+      return;
+    }
+    if (!panel.startViewTransition || motionPreference.matches) { render(false); return; }
+    var entry = { next: render };
+    statsTransitions.set(panel, entry);
+    entry.transition = panel.startViewTransition(function () {
+      var update = entry.next;
+      entry.next = null;
+      entry.painted = true;
+      if (panel.isConnected) update(true);
+    });
+    // skipTransition rejects ready even though the DOM update succeeds.
+    // Only the expected cancellation is harmless.
+    entry.transition.ready.catch(function (error) {
+      if (error.name !== "AbortError") throw error;
+    });
+    entry.transition.finished.finally(function () {
+      statsTransitions.delete(panel);
+      if (entry.next && panel.isConnected) transitionStats(panel, entry.next);
+    });
+  }
+
   // Read the visible height before a render, including any unfinished transition.
   // Release the previous animation before measuring the new, responsive layout.
   var panelAnimations = new Map(), panelTiming;
@@ -37,10 +69,10 @@
     return height;
   }
 
-  function transitionPanel(panel, from, to, fade, onFinish) {
+  function transitionPanel(panel, from, to, settle, onFinish) {
     if (to == null) to = panel.getBoundingClientRect().height;
     var resize = Math.abs(to - from) >= 1;
-    if (from == null || motionPreference.matches || !panel.animate || (!resize && !fade)) {
+    if (from == null || motionPreference.matches || !panel.animate || (!resize && !settle)) {
       if (onFinish) onFinish();
       return;
     }
@@ -50,7 +82,7 @@
       end.height = to + "px";
       panel.classList.add("is-resizing");
     }
-    if (fade) { start.opacity = .65; end.opacity = 1; }
+    if (settle) { start.transform = "translateY(3px)"; end.transform = "none"; }
     playPanelAnimation(panel, start, end, onFinish);
   }
 
@@ -75,7 +107,10 @@
   }
 
   if (motionPreference.addEventListener) motionPreference.addEventListener("change", function (event) {
-    if (event.matches) panelAnimations.forEach(function (animation) { animation.finish(); });
+    if (event.matches) {
+      panelAnimations.forEach(function (animation) { animation.finish(); });
+      statsTransitions.forEach(function (entry) { entry.transition.skipTransition(); });
+    }
   });
 
   // When folding content above the activated control, preserve its viewport
@@ -180,7 +215,7 @@
   $("[data-creed-title]").innerHTML = esc(CLAN.creedTitle) + '<span class="period">.</span>';
   $("[data-creed-lead]").textContent = CLAN.creedLead;
   $("[data-warcry]").textContent = CLAN.warcry;
-  $("[data-clantag]").textContent = [CLAN.clanTag, ...CLAN.additionalClanTags].join(" / ");
+  $("[data-clantag]").textContent = [CLAN.clanTag].concat(CLAN.additionalClanTags || []).join(" / ");
   $("[data-year]").textContent = new Date().getFullYear();
 
   $$("[data-discord]").forEach(function (a) {
@@ -203,21 +238,24 @@
   onScroll();
   window.addEventListener("scroll", onScroll, { passive: true });
 
+  function setMenu(open) {
+    burger.setAttribute("aria-expanded", String(open));
+    nav.classList.toggle("is-open", open);
+  }
   burger.addEventListener("click", function () {
-    var open = burger.getAttribute("aria-expanded") === "true";
-    burger.setAttribute("aria-expanded", String(!open));
-    nav.classList.toggle("is-open", !open);
+    setMenu(burger.getAttribute("aria-expanded") !== "true");
   });
-  nav.addEventListener("click", function (e) {
-    if (e.target.closest("a")) {
-      burger.setAttribute("aria-expanded", "false");
-      nav.classList.remove("is-open");
-    }
+  document.addEventListener("click", function (event) {
+    if (nav.classList.contains("is-open") && !burger.contains(event.target)) setMenu(false);
   });
+  document.addEventListener("focusin", function (event) {
+    if (!nav.contains(event.target) && !burger.contains(event.target)) setMenu(false);
+  });
+  var mobileNav = window.matchMedia("(max-width: 820px)");
+  if (mobileNav.addEventListener) mobileNav.addEventListener("change", function () { setMenu(false); });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && nav.classList.contains("is-open")) {
-      burger.setAttribute("aria-expanded", "false");
-      nav.classList.remove("is-open");
+      setMenu(false);
       burger.focus();
     }
   });
@@ -225,12 +263,18 @@
   var navLinks = $$('.nav a[href^="#"]').filter(function (a) { return a.getAttribute("href").length > 1; });
   var sections = navLinks.map(function (a) { return document.getElementById(a.getAttribute("href").slice(1)); }).filter(Boolean);
   if (sections.length && "IntersectionObserver" in window) {
+    var visibleSections = new Set();
     var spy = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
-        if (!entry.isIntersecting) return;
-        navLinks.forEach(function (a) {
-          a.classList.toggle("is-active", a.getAttribute("href") === "#" + entry.target.id);
-        });
+        if (entry.isIntersecting) visibleSections.add(entry.target);
+        else visibleSections.delete(entry.target);
+      });
+      var current = sections.find(function (section) { return visibleSections.has(section); });
+      navLinks.forEach(function (a) {
+        var active = Boolean(current && a.getAttribute("href") === "#" + current.id);
+        a.classList.toggle("is-active", active);
+        if (active) a.setAttribute("aria-current", "location");
+        else a.removeAttribute("aria-current");
       });
     }, { rootMargin: "-45% 0px -50% 0px" });
     sections.forEach(function (s) { spy.observe(s); });
@@ -272,13 +316,18 @@
     embers.innerHTML = html;
 
     var scene = $("#heroScene"), hero = $(".hero"), frame = null;
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        embers.classList.toggle("is-paused", !entries[0].isIntersecting);
+      }).observe(hero);
+    }
     hero.addEventListener("pointermove", function (e) {
       if (e.pointerType === "touch" || motionPreference.matches) return;
-      var box = hero.getBoundingClientRect();
-      var x = ((e.clientX - box.left) / box.width - 0.5) * 2;
-      var y = ((e.clientY - box.top) / box.height - 0.5) * 2;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(function () {
+        var box = hero.getBoundingClientRect();
+        var x = ((e.clientX - box.left) / box.width - 0.5) * 2;
+        var y = ((e.clientY - box.top) / box.height - 0.5) * 2;
         scene.style.setProperty("--scene-x", (x * -9).toFixed(1) + "px");
         scene.style.setProperty("--scene-y", (y * -6).toFixed(1) + "px");
       });
@@ -307,7 +356,7 @@
     var front = $("#cityFront", cinema);
     var announcement = $("#cityAnnouncement", cinema);
     var current = Math.min(1, cities.length - 1), wanted = current;
-    var frames = new Map(), busy = false, fade = null;
+    var frames = new Map(), fade = null, request = 0;
     var touch = null, wasSwipe = false;
 
     function number(index) { return String(index + 1).padStart(2, "0"); }
@@ -357,22 +406,39 @@
 
     function caption(index) {
       var name = cities[index][0];
+      var photo = slide.lastElementChild;
+      if (photo.naturalHeight) cinema.style.setProperty("--city-ratio", photo.naturalWidth / photo.naturalHeight);
       $("#cityName", cinema).textContent = name;
       $("#cityCount", cinema).textContent = number(index) + " / " + cities.length;
+      announcement.classList.add("sr-only");
       announcement.textContent = name + ", city " + (index + 1) + " of " + cities.length;
       choices.forEach(function (choice, n) { choice.setAttribute("aria-current", String(n === index)); });
       // Sampling at asset preparation also gives direct file previews the same light.
       house.style.setProperty("--spill", cities[index][2] || "145,137,120");
     }
 
-    // Keep the previous frame fully lit until its replacement has decoded.
-    // Rapid taps coalesce to the newest request, including while a dissolve runs.
-    function project() {
-      if (busy || wanted === current) return;
-      busy = true;
-      var target = wanted;
+    function cityError() {
+      wanted = current;
+      announcement.textContent = "Could not load this city. Try again or choose another.";
+      announcement.classList.remove("sr-only");
+    }
+
+    // Let a new choice overtake a slow download. A late image must never
+    // replace a more recent selection or change the current caption.
+    function select(index) {
+      wanted = (index + cities.length) % cities.length;
+      var target = wanted, token = ++request;
+      if (target === current && !slide.lastElementChild.hidden) {
+        caption(current);
+        return;
+      }
       imageFor(target).then(function (incoming) {
-        if (target !== wanted) return;
+        if (token !== request) return;
+        if (fade) {
+          fade.cancel();
+          slide.replaceChildren(slide.lastElementChild);
+          fade = null;
+        }
         slide.appendChild(incoming);
         current = target;
         caption(current);
@@ -381,25 +447,18 @@
           return;
         }
         fade = incoming.animate([{ opacity: 0 }, { opacity: 1 }], {
-          duration: 900, easing: "cubic-bezier(.36,0,.25,1)"
+          duration: 460, easing: "cubic-bezier(.36,0,.25,1)"
         });
-        return fade.finished.then(function () { slide.replaceChildren(incoming); });
+        fade.onfinish = function () {
+          if (fade !== this) return;
+          slide.replaceChildren(incoming);
+          fade = null;
+        };
       }).catch(function () {
-        if (wanted === target) {
-          wanted = current;
-          announcement.textContent = "This city could not be projected. Choose another city.";
-        }
-      }).finally(function () {
-        fade = null;
-        busy = false;
-        project();
+        if (token === request) cityError();
       });
     }
-    function select(index) {
-      wanted = (index + cities.length) % cities.length;
-      project();
-    }
-    motionPreference.addEventListener("change", function (event) {
+    if (motionPreference.addEventListener) motionPreference.addEventListener("change", function (event) {
       if (event.matches && fade) fade.finish();
     });
 
@@ -414,7 +473,11 @@
     $("#cityPrev", cinema).addEventListener("click", function () { select(wanted - 1); });
     $("#cityNext", cinema).addEventListener("click", function () { select(wanted + 1); });
     front.addEventListener("click", toggleFront);
-    picker.addEventListener("click", function () { drawer.showModal(); choices[current].focus(); });
+    picker.addEventListener("click", function () {
+      drawer.showModal();
+      choices[current].focus({ preventScroll: true });
+      choices[current].scrollIntoView({ block: "nearest", behavior: "instant" });
+    });
     $(".cinema__close", drawer).addEventListener("click", function () { drawer.close(); });
     drawer.addEventListener("click", function (event) {
       if (event.target !== drawer) return;
@@ -445,7 +508,7 @@
     });
 
     screen.addEventListener("pointerdown", function (event) {
-      if (!event.isPrimary) return;
+      if (!event.isPrimary || event.button !== 0) return;
       touch = { x: event.clientX, y: event.clientY, id: event.pointerId };
       wasSwipe = false;
       screen.setPointerCapture(event.pointerId);
@@ -463,9 +526,18 @@
       toggleFront();
     });
     var first = $("img", slide);
-    first.src = cityURL(current);
+    first.addEventListener("load", function () {
+      if (first === slide.lastElementChild) cinema.style.setProperty("--city-ratio", first.naturalWidth / first.naturalHeight);
+    });
+    function firstImageFailed() {
+      first.hidden = true;
+      if (first === slide.lastElementChild && wanted === current) cityError();
+    }
+    first.addEventListener("error", firstImageFailed);
+    if (first.getAttribute("src") !== cityURL(current)) first.src = cityURL(current);
     first.alt = alt(current);
     caption(current);
+    if (first.complete && !first.naturalWidth) firstImageFailed();
   })();
 
   /* ============================================================
@@ -479,6 +551,8 @@
     rosterSortDirection: "desc",
     clanView: { ladder: CLAN.ladders[0].id, period: "30", tab: "duos", sort: "volume", showAll: false, page: 0 },
     pair: null,
+    rosterError: false,
+    snapshotChanged: false,
     feedError: false,
     feed: [],            // one row per clan-member appearance
     games: [],           // one row per match, with the members in it
@@ -487,7 +561,9 @@
     openPlayer: null,
     profileLadder: null,
     profilePeriod: null,
+    profileAxis: "game",
     detailCache: new Map(),
+    detailPending: new Set(),
     detailFailed: new Set(),   // profiles whose detail request came back empty
     profileCards: new Map(),   // profileId -> { avatar, platform, games, drops }
     countryTotals: new Map(),  // "rm_team|cz" -> 875
@@ -500,6 +576,7 @@
   var LADDER_LABEL = Object.create(null);
   CLAN.ladders.forEach(function (l) { LADDER_LABEL[l.id] = l.label; });
   var otherModeLabels = { qp_rm_team: "Team Quick Play", qp_rm_1v1: "1v1 Quick Play", ew_1v1: "1v1 Empire Wars" };
+  var modeOrder = Object.keys(LADDER_LABEL).concat(Object.keys(otherModeLabels));
 
   function registerModes(boards) {
     Object.keys(boards).forEach(function (id) {
@@ -509,23 +586,18 @@
     });
   }
 
-  /* Snapshot dates reflect the daily server refresh. */
-  function sourceLabel() {
-    var meta = AOE.snapshotNow();
-    return meta && meta.updatedAt ? "Updated " + shortDate(meta.updatedAt) : "Stored data unavailable";
-  }
-
-  function statusOK(el, text) {
-    el.innerHTML = '<span class="dot dot--live"></span> ' + esc(text);
-  }
   function statusFail(el, text) {
     el.innerHTML = '<span class="dot dot--error"></span> ' + esc(text);
   }
 
   /* ---------- ladder switch ---------- */
+  var requestedRoster = { ladder: state.rosterLadder, period: state.rosterPeriod };
   var switchEl = $("#ladderSwitch");
   function modeButtons(attr, selected) {
-    return Object.keys(LADDER_LABEL).map(function (id) {
+    return Object.keys(LADDER_LABEL).sort(function (a, b) {
+      var first = modeOrder.indexOf(a), second = modeOrder.indexOf(b);
+      return (first < 0 ? Infinity : first) - (second < 0 ? Infinity : second) || a.localeCompare(b);
+    }).map(function (id) {
       return '<button type="button" ' + attr + '="' + esc(id) + '" aria-pressed="' +
         (id === selected) + '">' + esc(LADDER_LABEL[id]) + '</button>';
     }).join("");
@@ -544,7 +616,7 @@
   switchEl.addEventListener("click", function (e) {
     var b = e.target.closest("[data-ladder]");
     if (!b) return;
-    setRosterScope(b.dataset.ladder, state.rosterPeriod);
+    setRosterScope(b.dataset.ladder, requestedRoster.period);
   });
 
   /* All date windows are prepared when the saved history arrives. Selecting
@@ -552,8 +624,10 @@
   var PERIODS = [{ key: "30", label: "30 days" }, { key: "90", label: "90 days" },
     { key: "365", label: "Year" }, { key: "all", label: "All" }];
 
+  var dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
   function shortDate(date) {
-    return new Date(date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    var time = new Date(date).getTime();
+    return Number.isFinite(time) ? dateFormat.format(time) : "—";
   }
   function periodStart(period) { return period === "all" ? 0 : state.asOf - Number(period) * 86400000; }
   function inPeriod(row, start) {
@@ -562,28 +636,50 @@
   }
   function preparePeriods() {
     state.periodCache.clear();
-    PERIODS.forEach(function (period) {
-      var start = periodStart(period.key);
-      state.periodCache.set(period.key, {
-        rows: state.feed.filter(function (row) { return inPeriod(row, start); }),
-        games: state.games.filter(function (game) { return inPeriod(game, start); })
+    var windows = PERIODS.map(function (period) {
+      var data = { start: periodStart(period.key), games: [], byPlayer: new Map() };
+      state.periodCache.set(period.key, data);
+      return data;
+    });
+    // Parse each game date once. Index the appearances by player so sorting
+    // a roster doesn't rescan the entire match archive for every member.
+    var times = new Map();
+    state.games.forEach(function (game) {
+      var time = Date.parse(game.date);
+      if (!(time <= state.asOf)) return;
+      times.set(game.matchId, time);
+      windows.forEach(function (data) {
+        if (time >= data.start) data.games.push(game);
+      });
+    });
+    state.feed.forEach(function (row) {
+      var time = times.get(row.matchId);
+      if (time == null) return;
+      windows.forEach(function (data) {
+        if (time < data.start) return;
+        if (!data.byPlayer.has(row.profileId)) data.byPlayer.set(row.profileId, []);
+        data.byPlayer.get(row.profileId).push(row);
       });
     });
   }
   function periodData(period) {
-    return state.periodCache.get(period || state.rosterPeriod) || { rows: [], games: [] };
+    return state.periodCache.get(period || state.rosterPeriod) || { byPlayer: new Map(), games: [] };
   }
   function renderPeriod(section) {
     var group = $("#" + section + " [data-period-controls]");
     var period = section === "roster" ? state.rosterPeriod : ledgerView().period;
-    var earliest = state.games.length ? state.games[state.games.length - 1].date : null;
-    var status = state.feedError ? "Match history unavailable" : !state.feedReady ? "Loading matches…" : !state.feedHistoryComplete ? "History incomplete" : "";
+    var selected = section === "roster" ? requestedRoster.period : ledgerSelection().period;
+    var all = periodData("all").games;
+    var earliest = all.length ? all[all.length - 1].date : null;
+    // Loading belongs beside the heading. Appending it to the date range
+    // briefly pushes the period buttons onto another row on desktop.
+    var status = state.rosterError ? "" : state.feedError ? "Match history unavailable" : !state.feedHistoryComplete ? "History incomplete" : "";
     if (!group.children.length) group.innerHTML = PERIODS.map(function (p) {
       return '<button type="button" data-period="' + p.key + '" aria-pressed="' + (p.key === period) + '">' + p.label + '</button>';
     }).join("");
-    Array.from(group.children).forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.period === period)); });
+    Array.from(group.children).forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.period === selected)); });
     group.setAttribute("aria-busy", String(state.feedLoading));
-    var start = periodStart(period) || earliest;
+    var start = AOE.snapshotNow() && !state.rosterError && (periodStart(period) || earliest);
     var dates = start ? shortDate(start) + " – " + shortDate(state.asOf) : "";
     $("#" + section + "Coverage").textContent = [dates, status].filter(Boolean).join(" · ");
   }
@@ -591,36 +687,49 @@
     group.addEventListener("click", function (e) {
       var button = e.target.closest("[data-period]");
       if (!button) return;
-      if (group.dataset.periodControls === "ledger") setLedgerScope(ledgerView().ladder, button.dataset.period);
-      else setRosterScope(state.rosterLadder, button.dataset.period);
+      if (group.dataset.periodControls === "ledger") setLedgerScope(ledgerSelection().ladder, button.dataset.period);
+      else setRosterScope(requestedRoster.ladder, button.dataset.period);
     });
   });
 
   function setRosterScope(ladder, period) {
-    if (ladder === state.rosterLadder && period === state.rosterPeriod) return;
-    var modeChanged = ladder !== state.rosterLadder;
-    state.rosterLadder = ladder;
-    state.rosterPeriod = period;
-    if (modeChanged) syncModes(switchEl, "data-ladder", ladder);
-    renderRoster(true);
-    if (modeChanged) loadCountryTotals(ladder);
+    if (ladder === requestedRoster.ladder && period === requestedRoster.period) return;
+    requestedRoster = { ladder: ladder, period: period };
+    syncModes(switchEl, "data-ladder", ladder);
+    renderPeriod("roster");
+    if (state.feedReady || state.feedError) updateRosterStats();
+  }
+  function updateRosterStats() {
+    transitionStats($("#rosterTable"), function (snapshot) {
+      state.rosterLadder = requestedRoster.ladder;
+      state.rosterPeriod = requestedRoster.period;
+      renderRoster(!snapshot);
+    });
+  }
+  function rosterSelectionChanged() {
+    return requestedRoster.ladder !== state.rosterLadder || requestedRoster.period !== state.rosterPeriod;
   }
   renderPeriod("roster");
   renderPeriod("ledger");
 
   function activityFor(player, ladder, period) {
     ladder = ladder || state.rosterLadder;
-    var rows = periodData(period).rows.filter(function (m) { return m.profileId === player.profileId && m.ladder === ladder; });
+    var rows = (periodData(period).byPlayer.get(player.profileId) || []).filter(function (m) { return m.ladder === ladder; });
     var decided = rows.filter(function (m) { return !m.vsAI && m.won != null; });
     var wins = decided.filter(function (m) { return m.won; }).length;
     var rated = decided.filter(function (m) { return m.ratingDiff != null && isFinite(m.ratingDiff); });
     var stats = player.ladders[ladder];
+    var last = stats && stats.lastMatch;
+    if (!Number.isFinite(Date.parse(last))) {
+      var latest = rows[0] || (periodData("all").byPlayer.get(player.profileId) || []).find(function (m) { return m.ladder === ladder; });
+      last = latest && latest.date;
+    }
     return {
       rows: rows, decided: decided, rated: rated, wins: wins, losses: decided.length - wins,
       winRate: decided.length ? wins / decided.length * 100 : null,
-      form: decided.slice(0, 5).map(function (m) { return m.won ? "W" : "L"; }),
+      form: AOE.form(decided, 5),
       change: rated.length ? rated.reduce(function (sum, m) { return sum + Number(m.ratingDiff); }, 0) : null,
-      last: stats && stats.lastMatch || (rows[0] && rows[0].date)
+      last: last
     };
   }
   function sparkline(rows) {
@@ -634,7 +743,7 @@
   }
 
   /* ---------- helpers ---------- */
-  function noteFor(player) { return CLAN.notes[player.name] || {}; }
+  function noteFor(player) { return CLAN.notes["id:" + player.profileId] || CLAN.notes[player.name] || {}; }
 
   var ROSTER_SORTS = {
     name: { label: "Player", direction: "asc" },
@@ -717,7 +826,7 @@
     if (!iso) return null;
     var when = new Date(iso);
     if (isNaN(when.getTime())) return null;
-    return when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    return when.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
   }
 
   /* Matches carry ladder ids the switch doesn't list (event ladders, customs),
@@ -737,7 +846,7 @@
     var url = card && card.avatar;
     var cls = "avatar avatar--portrait avatar--blank" + (size === "lg" ? " avatar--lg" : "");
     var px = size === "lg" ? 76 : 34;
-    var words = String(player.name || "").replace(/^gg[_ -]+/i, "").split(/[\s_.!-]+/).filter(Boolean);
+    var words = String(player.name || "").replace(/^gg[|_ -]+/i, "").split(/[\s_.!-]+/).filter(Boolean);
     var first = Array.from(words[0] || "?");
     var initials = words.length > 1 ? first[0] + Array.from(words[words.length - 1])[0] : first.slice(0, 2).join("");
     var image = url && !failedAvatars.has(url) ? '<img data-avatar src="' + esc(url) + '" width="' + px + '" height="' + px +
@@ -746,7 +855,13 @@
   }
   document.addEventListener("error", function (event) {
     var image = event.target;
-    if (image.tagName !== "IMG" || !image.hasAttribute("data-avatar")) return;
+    if (image.tagName !== "IMG") return;
+    if (image.hasAttribute("data-profile-art") || image.closest(".cs-name, .pf-identity, .pf-rank-values")) {
+      image.remove();
+      return;
+    }
+    if (image.closest(".side__player")) { image.hidden = true; return; }
+    if (!image.hasAttribute("data-avatar")) return;
     failedAvatars.add(image.getAttribute("src"));
     image.remove();
   }, true);
@@ -796,23 +911,18 @@
   function renderRoster(animate) {
     renderPeriod("roster");
     var table = $("#rosterTable");
+    var grid = table.querySelector(".lineup-table");
+    if (!grid && !state.feedReady && !state.feedError && rosterSelectionChanged()) return;
     if (!state.roster.length) {
-      $("#rosterCount").textContent = "";
       table.innerHTML = '<div class="state">No roster members found.</div>';
       return;
     }
-    statusOK($("#rosterStatus"), sourceLabel());
-    // Reuse each player's period record in the sort, the header count and the row.
+    // Reuse each player's period record for sorting and rendering the row.
     var activities = new Map();
-    var activeCount = 0;
     state.roster.forEach(function (player) {
-      var activity = activityFor(player);
-      activities.set(player.profileId, activity);
-      if (activity.rows.length) activeCount++;
+      activities.set(player.profileId, activityFor(player));
     });
     var players = sortedRoster(activities);
-    $("#rosterCount").textContent = players.length + (players.length === 1 ? " member" : " members") +
-      (state.feedReady ? " · " + activeCount + " played this period" : "");
     var select = $("#rosterSortSelect");
     if (!select.options.length) {
       select.innerHTML = Object.keys(ROSTER_SORTS).map(function (key) {
@@ -828,7 +938,6 @@
     var heading = '<tr>' + lineupHeading("name", "Player", "lineup-player-head") + lineupHeading("rating", "Elo", "lineup-elo") +
       lineupHeading("change", "Elo change", "lineup-change") + lineupHeading("matches", "Matches", "lineup-matches") +
       lineupHeading("winRate", "W–L", "lineup-result") + '<th scope="col" class="lineup-form-cell">Last 5</th><th scope="col" class="lineup-chevron"><span class="sr-only">Profile</span></th></tr>';
-    var grid = table.querySelector(".lineup-table");
     if (!grid) {
       table.innerHTML = '<table class="lineup-table"><caption class="sr-only">Roster. Elo is current. Matches and results cover the selected period. Records count decided games against human players.</caption>' +
         '<colgroup><col class="lineup-col-person"><col class="lineup-col-elo"><col class="lineup-col-change"><col class="lineup-col-matches"><col class="lineup-col-record"><col class="lineup-col-form"><col class="lineup-col-chevron"></colgroup><thead>' +
@@ -882,7 +991,7 @@
     positions.forEach(function (top, row) {
       var distance = top - row.getBoundingClientRect().top;
       if (!changedRows.has(row) && Math.abs(distance) < 1) return;
-      var start = { opacity: .65 }, end = { opacity: 1 };
+      var start = { transform: "translateY(3px)" }, end = { transform: "none" };
       // Move the keyed rows through small reorders. Crossing an open dossier
       // can span several screens, so keep that update local to each row.
       if (Math.abs(distance) >= 1 && Math.abs(distance) <= window.innerHeight && state.openPlayer == null) {
@@ -920,6 +1029,7 @@
     if (!row) return;
     var id = Number(row.dataset.lineupRow);
     var previous = state.openPlayer;
+    requestedProfile = null;
     if (previous != null) {
       var oldRow = $('#rosterTable [data-lineup-row="' + previous + '"]');
       if (previous !== id) anchorCollapse(row.querySelector("[data-player]"), oldRow.parentElement.querySelector(".player__detail"));
@@ -929,8 +1039,9 @@
     }
     if (previous !== id) {
       state.openPlayer = id;
-      state.profileLadder = state.rosterLadder;
-      state.profilePeriod = state.rosterPeriod;
+      state.profileLadder = requestedRoster.ladder;
+      state.profilePeriod = requestedRoster.period;
+      state.profileAxis = "game";
       togglePlayerPanel(row, true);
       loadDossier(id);
       loadCountryTotals(state.profileLadder);
@@ -963,46 +1074,57 @@
     transitionPanel(panel, height, opening ? null : 0, false, opening ? null : function () { panel.closest("tr").remove(); });
   }
 
-  /* The per-player profile is fetched on expand rather than on load: it
-     carries that player's entire rating history, which for a five-thousand
-     game account is 386 KB on its own. Nine of those on load would be
-     megabytes spent on a panel nobody may open. */
+  // Rating history is independent of the shared feed and loads on demand.
   function loadDossier(profileId) {
-    if (state.detailCache.has(profileId)) return;
+    if (state.detailCache.has(profileId) || state.detailPending.has(profileId)) return;
+    state.detailPending.add(profileId);
     state.detailFailed.delete(profileId);
 
-    AOE.fetchPlayerDetail(profileId).then(function (detail) {
+    AOE.fetchPlayerProfile(profileId).then(function (detail) {
+      state.detailPending.delete(profileId);
       state.detailCache.set(profileId, detail);
       registerModes(detail.boards || {});
-      syncModes(switchEl, "data-ladder", state.rosterLadder);
+      syncModes(switchEl, "data-ladder", requestedRoster.ladder);
       renderLedgerTabs();
       if (state.openPlayer !== profileId) return;   // a newer pick won
       paintDossier(true);
-    }).catch(function () {
+    }, function (error) {
+      state.detailPending.delete(profileId);
+      if (error.name === "SnapshotChanged") state.snapshotChanged = true;
       state.detailFailed.add(profileId);
       if (state.openPlayer !== profileId) return;
       paintDossier();
     });
   }
 
+  var requestedProfile = null;
   $("#rosterTable").addEventListener("click", function (e) {
+    var axis = e.target.closest("[data-profile-axis]");
+    if (axis) {
+      if (axis.dataset.profileAxis === state.profileAxis) return;
+      state.profileAxis = axis.dataset.profileAxis;
+      // Switching the horizontal scale needs only the already loaded history.
+      var chart = axis.closest(".pf-chart");
+      var parent = chart.parentElement;
+      chart.outerHTML = chartPanelHTML(state.openPlayer, state.detailCache.get(state.openPlayer));
+      bindChart();
+      parent.querySelector('[data-profile-axis][aria-pressed="true"]').focus({ preventScroll: true });
+      return;
+    }
     if (e.target.closest("[data-profile-retry]")) {
+      if (state.snapshotChanged) { window.location.reload(); return; }
       loadDossier(state.openPlayer);
       paintDossier();
       return;
     }
     var control = e.target.closest("[data-profile-ladder], [data-profile-period]");
     if (!control) return;
-    var ladder = control.dataset.profileLadder || state.profileLadder;
-    var period = control.dataset.profilePeriod || state.profilePeriod;
-    if (ladder === state.profileLadder && period === state.profilePeriod) return;
-    var previous = profileCounters.capture();
-    var modeChanged = ladder !== state.profileLadder;
-    state.profileLadder = ladder;
-    state.profilePeriod = period;
+    var current = requestedProfile || { ladder: state.profileLadder, period: state.profilePeriod };
+    var ladder = control.dataset.profileLadder || current.ladder;
+    var period = control.dataset.profilePeriod || current.period;
+    if (ladder === current.ladder && period === current.period) return;
+    requestedProfile = { ladder: ladder, period: period, identity: current.identity };
     paintDossier();
-    profileCounters.animate(previous);
-    if (modeChanged) loadCountryTotals(ladder);
   });
 
   $("#rosterTable").addEventListener("keydown", function (e) {
@@ -1026,13 +1148,45 @@
     if (!host) return;
     var player = state.roster.find(function (p) { return p.profileId === state.openPlayer; });
     if (!player) return;
+    var content = $(".pf-mode-content", host);
+    if (!requestedProfile) {
+      renderDossier(host, player, updateIdentity, false);
+      return;
+    }
+    if (updateIdentity) requestedProfile.identity = true;
+    syncProfileControls(host, requestedProfile.ladder, requestedProfile.period);
+    content.setAttribute("aria-busy", "true");
+    if ((!state.feedReady && !state.feedError) ||
+        (!state.detailCache.has(player.profileId) && !state.detailFailed.has(player.profileId))) return;
+    transitionStats(content, function (snapshot) {
+      if (state.openPlayer !== player.profileId || !requestedProfile) return;
+      var selection = requestedProfile, previous = profileCounters.capture();
+      requestedProfile = null;
+      var modeChanged = state.profileLadder !== selection.ladder;
+      state.profileLadder = selection.ladder;
+      state.profilePeriod = selection.period;
+      renderDossier(host, player, selection.identity, snapshot);
+      profileCounters.animate(previous);
+      if (modeChanged) loadCountryTotals(selection.ladder);
+    });
+  }
+
+  function syncProfileControls(host, ladder, period) {
+    syncModes(host.querySelector(".pf-modes"), "data-profile-ladder", ladder);
+    $$("[data-profile-period]", host).forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.dataset.profilePeriod === period));
+    });
+  }
+
+  function renderDossier(host, player, updateIdentity, snapshot) {
+    var content = $(".pf-mode-content", host);
+    content.removeAttribute("aria-busy");
     // History and filter changes can arrive mid-disclosure. Measure the
     // full profile and its sections so both can continue from the visible frame.
     var opening = panelAnimations.has(host);
-    var content = $(".pf-mode-content", host);
-    var motion = !motionPreference.matches && host.animate;
+    var motion = !snapshot && !motionPreference.matches && host.animate;
     var height = motion ? panelHeight(host) : null;
-    var sections = ".pf-period-lead, .pf-chart, .pf-side, .pf-tables > section";
+    var sections = ".pf-period-lead, .pf-chart, .pf-side, .pf-insights, .pf-tables > section";
     if (updateIdentity) sections += ", .pf-identity, .pf-scope";
     var oldParts = motion ? $$(sections, host) : [];
     var heights = oldParts.map(function (part) { return part.getBoundingClientRect().height; });
@@ -1040,15 +1194,13 @@
     var focus = document.activeElement;
     var restore = "";
     if (focus && host.contains(focus) && focus.closest(".pf-chart")) restore = ".chart-wrap";
+    if (restore && focus.hasAttribute("data-profile-axis")) restore = '[data-profile-axis="' + focus.dataset.profileAxis + '"]';
     var detail = state.detailCache.get(player.profileId);
     if (updateIdentity) {
       if (focus && focus.closest(".pf-links")) restore = '.pf-links a:nth-child(' + (Array.from(focus.parentElement.children).indexOf(focus) + 1) + ')';
       host.querySelector(".pf-identity").outerHTML = nameplateHTML(player, detail);
     }
-    syncModes(host.querySelector(".pf-modes"), "data-profile-ladder", state.profileLadder);
-    $$("[data-profile-period]", host).forEach(function (b) {
-      b.setAttribute("aria-pressed", String(b.dataset.profilePeriod === state.profilePeriod));
-    });
+    syncProfileControls(host, state.profileLadder, state.profilePeriod);
     var previous = profileCounters.active() ? profileCounters.capture() : null;
     content.innerHTML = profileContent(player, detail);
     if (motion) {
@@ -1079,7 +1231,8 @@
     var key = "profile-" + player.profileId + "-";
     return periodLeadHTML(key, activity, player, detail) +
         '<div class="pf-ladder-grid">' + chartPanelHTML(player.profileId, detail) +
-          '<div class="pf-side">' + periodPerformanceHTML(activity) + '</div></div>' +
+          '<div class="pf-side">' + recentMatchesHTML(activity) + '</div></div>' +
+        insightsHTML(player.profileId, activity.decided) +
         topsHTML(activity);
   }
 
@@ -1122,7 +1275,8 @@
     var board = detail && detail.boards && detail.boards[ladder] || {};
     var ready = state.feedReady;
     function metric(label, id, value, format, note) {
-      return '<div><dt>' + label + '</dt><dd>' + countHTML(key + id, value, format) + '</dd>' +
+      var tone = format === "signed" ? changeClass(value) : "";
+      return '<div><dt>' + label + '</dt><dd' + (tone ? ' class="' + tone + '"' : '') + '>' + countHTML(key + id, value, format) + '</dd>' +
         (note ? '<dd class="pf-metric-note">' + esc(note) + '</dd>' : '') + '</div>';
     }
     function standing(field) {
@@ -1142,8 +1296,10 @@
     }
     var globe = '<span class="pf-world-flag" aria-hidden="true"><svg><use href="#i-globe"></use></svg></span>';
     return '<section class="pf-period-lead" aria-label="Player statistics"><dl class="pf-key-values" aria-label="Selected range">' +
-      metric("Matches", "matches", ready ? activity.rows.length : null) +
-      metric("Win rate", "percentage", ready ? activity.winRate : null, "percent") +
+      metric("Matches", "matches", ready ? activity.rows.length : null, null,
+        ready ? countFormat.format(activity.decided.length) + ' decided' : '') +
+      metric("Win rate", "percentage", ready ? activity.winRate : null, "percent",
+        ready ? countFormat.format(activity.wins) + 'W · ' + countFormat.format(activity.losses) + 'L' : '') +
       metric("Elo change", "change", ready ? activity.change : null, "signed") + '</dl>' +
       '<dl class="pf-key-values pf-career-values" aria-label="Career on this ladder">' +
       metric("Current Elo", "elo", standing("rating")) +
@@ -1154,25 +1310,60 @@
       rank('World rank', globe, world, board.total != null ? board.total : stats.total, false) + '</dl></section>';
   }
 
-  function periodPerformanceHTML(activity) {
-    if (!state.feedReady) return '<section class="pf-period"><h4>Match record</h4><p class="pf-empty">' +
-      (state.feedError ? 'Period results unavailable.' : 'Loading match results…') + '</p></section>';
-    var lengths = AOE.durationStats(activity.decided);
+  function changeClass(value) {
+    return value > 0 ? "pf-win" : value < 0 ? "pf-loss" : "";
+  }
+
+  function profileArt(url) {
+    return url ? '<img data-profile-art src="' + esc(url) + '" loading="lazy" alt="">' : '';
+  }
+
+  function recentMatchesHTML(activity) {
+    if (!state.feedReady) return '<p class="pf-empty">' +
+      (state.feedError ? 'Period results unavailable.' : 'Loading match results…') + '</p>';
     var recent = activity.decided.slice(0, 5).map(function (match) {
       return '<li><b class="' + (match.won ? 'pf-win' : 'pf-loss') + '" aria-label="' + (match.won ? 'Win' : 'Loss') + '">' +
-        (match.won ? 'W' : 'L') + '</b><span>' + esc(match.map || 'Unknown map') +
+        (match.won ? 'W' : 'L') + '</b><span class="pf-crest">' + profileArt(match.civImage) + '</span>' +
+        '<span class="pf-map">' + esc(match.map || 'Unknown map') +
         '<small>' + esc(shortDate(match.date)) + '</small></span>' +
-        '<span class="pf-match-delta" title="Recorded Elo change">' +
-          valueHTML(match.ratingDiff, "signed") + '</span></li>';
+        '<span class="pf-civ">' + esc(match.civ || '—') + '</span>' +
+        '<span class="pf-minutes">' + valueHTML(match.durationMinutes, "duration") + '</span>' +
+        '<span class="pf-match-delta" title="Recorded Elo change"><span class="' + changeClass(match.ratingDiff) + '">' +
+          valueHTML(match.ratingDiff, "signed") + '</span></span></li>';
     });
-    return '<section class="pf-period"><div><h4>Match record</h4><dl class="pf-period-values">' +
-      '<div><dt>Wins</dt><dd class="pf-win">' + valueHTML(activity.wins) + '</dd></div>' +
-      '<div><dt>Losses</dt><dd class="pf-loss">' + valueHTML(activity.losses) + '</dd></div>' +
-      (lengths ? '<div><dt>Average length</dt><dd>' + valueHTML(lengths.average, "duration") + '</dd></div>' +
-        '<div><dt>Longest</dt><dd>' + valueHTML(lengths.longest, "duration") + '</dd></div>' : '') +
-      '</dl></div><div class="pf-recent"><h4>Last five results</h4>' +
-      (recent.length ? '<ol>' + recent.join("") + '</ol>' : '<p class="pf-empty">No results in this range.</p>') + '</div>' +
+    return '<section class="pf-recent"><h4>Last five results</h4>' +
+      (recent.length ? '<ol>' + recent.join("") + '</ol>' : '<p class="pf-empty">No decided games against people in this range.</p>') +
       (state.feedHistoryComplete === false ? '<p class="pf-period-caveat">Match history is incomplete.</p>' : '') + '</section>';
+  }
+
+  function insightsHTML(profileId, decided) {
+    if (!state.feedReady || !decided.length) return "";
+    var solo = soloLadder(state.profileLadder);
+    var matchups = AOE.playerMatchups(periodData(state.profilePeriod).games, profileId, state.profileLadder, solo);
+    var title = solo ? "Opponent civilisations" : "GG teammates";
+    return '<div class="pf-insights"><section><h4>Win rate by length</h4>' + lengthHTML(decided) +
+      '</section><section>' + profileTableHTML(matchups, title, solo ? "Opponent civ" : "Teammate", "Matches", 3) +
+      '</section></div>';
+  }
+
+  function lengthHTML(decided) {
+    var record = AOE.playerLengths(decided), lengths = record.lengths;
+    var labels = ["Under 20m", "20–39m", "40m+"];
+    var bars = record.bands.map(function (band, i) {
+      var rate = band.games ? band.wins * 100 / band.games : null;
+      var score = band.games ? valueHTML(band.wins) + "–" + valueHTML(band.games - band.wins) : "—";
+      return '<li><span>' + labels[i] + '</span>' +
+        '<span class="pf-track" aria-hidden="true"><i style="width:' + (rate || 0) + '%"></i></span>' +
+        '<span><span class="sr-only">Wins–losses </span>' + score + '</span><strong>' + valueHTML(rate, "percent") + '</strong></li>';
+    }).join("");
+    function duration(label, key) {
+      return '<div><dt>' + label + '</dt><dd>' + valueHTML(lengths && lengths[key], "duration") + '</dd></div>';
+    }
+    return '<ol class="pf-lengths">' + bars + '</ol><dl class="pf-time">' +
+      duration("Time played", "total") + duration("Average", "average") + duration("Longest", "longest") +
+      '<div><dt>Best win streak</dt><dd>' + valueHTML(record.best) + '</dd></div></dl>' +
+      (!lengths || lengths.games !== decided.length ? '<p class="pf-period-caveat">Duration available for ' +
+        valueHTML(lengths ? lengths.games : 0) + ' of ' + valueHTML(decided.length) + ' decided games.</p>' : '');
   }
 
   function chartPanelHTML(profileId, detail) {
@@ -1183,7 +1374,7 @@
     });
     var body = "";
     if (visible.length) {
-      body = chartHTML(sample(visible), visible.length);
+      body = chartHTML(visible, profileId);
       if (visible.length === 1) body += '<p class="pf-single-rating">' + esc(visible[0].rating) + ' Elo · ' +
         esc(chartDate(visible[0].date)) + '</p>';
     } else {
@@ -1191,39 +1382,78 @@
       var failed = state.detailFailed.has(profileId);
       body = '<p class="pf-empty">' + (failed ? 'Rating history unavailable.' : !detail ? 'Loading rating history…' :
         'No Elo ratings in this period.') + '</p>';
-      if (failed) body += '<button type="button" class="pf-action" data-profile-retry>Retry rating history</button>';
+      if (failed) body += '<button type="button" class="pf-action" data-profile-retry>' +
+        (state.snapshotChanged ? 'Reload updated data' : 'Retry rating history') + '</button>';
     }
-    return '<section class="pf-chart"><div class="pf-chart-head"><h4 tabindex="-1">Rating history</h4></div>' + body + '</section>';
+    var picker = visible.length < 2 ? "" :
+      '<div class="pf-axis" role="group" aria-label="Rating history scale">' +
+      ["game", "date"].map(function (axis) {
+        return '<button type="button" data-profile-axis="' + axis + '" aria-pressed="' +
+          (axis === state.profileAxis) + '">By ' + axis + '</button>';
+      }).join("") + '</div>';
+    return '<section class="pf-chart"><div class="pf-chart-head"><h4 tabindex="-1">Rating history</h4>' + picker + '</div>' + body + '</section>';
   }
 
   function topsHTML(activity) {
-    var title = '<div class="pf-breakdown-head"><h4>Match breakdown</h4></div>';
-    if (!state.feedReady) return '<section class="pf-breakdown">' + title + '<p class="pf-empty">' +
+    if (!state.feedReady) return '<section class="pf-breakdown"><h4>Match breakdown</h4><p class="pf-empty">' +
       (state.feedError ? 'Match breakdown unavailable.' : 'Loading match breakdown…') + '</p></section>';
-    return '<section class="pf-breakdown">' + title + '<div class="pf-tables">' +
-      '<section><h5>Civilisations</h5>' + playerBreakdownTable(activity.decided, "civ", "Civilisation", "Picks") +
-      '</section><section><h5>Maps</h5>' + playerBreakdownTable(activity.decided, "map", "Map", "Matches") +
-      '</section></div></section>';
+    function breakdown(field, title, label, count) {
+      var rows = AOE.tally(activity.decided, field, field + "Image", Number.MAX_SAFE_INTEGER);
+      return '<section>' + profileTableHTML(rows, title, label, count, 8, "All " + title.toLowerCase()) + '</section>';
+    }
+    return '<div class="pf-tables">' + breakdown("civ", "Civilisations", "Civilisation", "Picks") +
+      breakdown("map", "Maps", "Map", "Matches") + '</div>';
   }
 
-  function playerBreakdownTable(matches, field, nameLabel, countLabel) {
-    var rows = AOE.tally(matches, field, field + "Image", Number.MAX_SAFE_INTEGER);
-    if (!rows.length) return '<p class="pf-empty">No ' + nameLabel.toLowerCase() + ' results in this range.</p>';
+  // A single match can have multiple GG partners. Totals belong only under
+  // the player's own maps and civilisations, where a match contributes once.
+  function profileTableHTML(rows, title, nameLabel, countLabel, limit, totalLabel) {
+    var heading = '<div class="pf-breakdown-head"><h4>' + title + '</h4>' +
+      (rows.length > limit ? '<button type="button" class="pf-expand" data-profile-limit="' + limit +
+        '" aria-expanded="false" aria-label="Show all ' + title.toLowerCase() + '">Show all (' + rows.length + ')</button>' : '') + '</div>';
+    if (!rows.length) return heading + '<p class="pf-empty">No ' + title.toLowerCase() + ' in this range.</p>';
     var games = 0, wins = 0;
-    rows.forEach(function (row) { games += row.games; wins += row.wins; });
-    function cells(count, won, rate) {
+    function cells(count, won) {
       return '<td>' + valueHTML(count) + '</td><td>' + valueHTML(won) + '–' +
-        valueHTML(count - won) + '</td><td>' + valueHTML(rate, "percent") + '</td>';
+        valueHTML(count - won) + '</td><td>' + valueHTML(won * 100 / count, "percent") + '</td>';
     }
-    return '<table class="pf-table" aria-label="' + nameLabel + ' records"><thead><tr><th scope="col">' + nameLabel +
+    var body = rows.map(function (row, index) {
+      games += row.games;
+      wins += row.wins;
+      var partner = row.profileId != null && state.roster.find(function (p) { return p.profileId === row.profileId; });
+      return '<tr' + (index >= limit ? ' hidden' : '') + '><th scope="row"><span class="pf-table-name">' +
+        (partner ? avatarHTML(partner) : profileArt(row.image)) +
+        '<span>' + esc(partner ? partner.name : row.name) + '</span></span></th>' + cells(row.games, row.wins) + '</tr>';
+    }).join('');
+    return heading + '<div class="pf-rows"><table class="pf-table" aria-label="' + nameLabel + ' records"><thead><tr><th scope="col">' + nameLabel +
       '</th><th scope="col">' + countLabel + '</th><th scope="col">W–L</th><th scope="col">Win rate</th></tr></thead><tbody>' +
-      rows.slice(0, 8).map(function (row) {
-        return '<tr><th scope="row"><span class="pf-table-name">' +
-          (row.image ? '<img src="' + esc(row.image) + '" loading="lazy" alt="">' : '') +
-          '<span>' + esc(row.name) + '</span></span></th>' + cells(row.games, row.wins, row.winRate) + '</tr>';
-      }).join('') + '</tbody><tfoot><tr><th scope="row">' + (field === 'civ' ? 'All civilisations' : 'All maps') +
-      '</th>' + cells(games, wins, wins / games * 100) + '</tr></tfoot></table>';
+      body + '</tbody>' + (totalLabel ? '<tfoot><tr><th scope="row">' + totalLabel +
+        '</th>' + cells(games, wins) + '</tr></tfoot>' : '') + '</table></div>';
   }
+
+  $("#rosterTable").addEventListener("click", function (event) {
+    var button = event.target.closest("[data-profile-limit]");
+    if (!button) return;
+    var limit = Number(button.dataset.profileLimit);
+    var expand = button.getAttribute("aria-expanded") !== "true";
+    // The entire profile is nested in the roster's tbody. Only toggle
+    // the inner table's own body, leaving its header and totals in place.
+    var panel = button.closest("section").querySelector(".pf-rows");
+    var rows = Array.from(panel.querySelector("table").tBodies[0].rows);
+    var from = panelHeight(panel), extra = rows.slice(limit);
+    function showExtra(visible) {
+      extra.forEach(function (row) { row.hidden = !visible; });
+    }
+    showExtra(expand);
+    var to = panel.getBoundingClientRect().height;
+    // Keep outgoing rows behind the moving edge until the collapse ends.
+    if (!expand && !motionPreference.matches) showExtra(true);
+    transitionPanel(panel, from, to, false, function () { showExtra(expand); });
+    button.setAttribute("aria-expanded", String(expand));
+    button.textContent = expand ? "Show top " + limit : "Show all (" + rows.length + ")";
+    button.setAttribute("aria-label", (expand ? "Show top " + limit : "Show all") + " " +
+      button.parentElement.querySelector("h4").textContent.toLowerCase());
+  });
 
   /* ---------- rating chart ---------- */
 
@@ -1262,7 +1492,8 @@
     return shortDate(when);
   }
 
-  function chartHTML(points, recordCount) {
+  function chartHTML(points, profileId) {
+    var recordCount = points.length, byGame = state.profileAxis === "game" && recordCount > 1;
     var w = 640, h = 208, padX = 4, padY = 5;
     var right = w - 4;
     var values = points.map(function (p) { return p.rating; });
@@ -1276,14 +1507,22 @@
 
     var coords = values.map(function (value, i) {
       var date = new Date(points[i].date).getTime();
-      var x = lastDate > firstDate ? (date - firstDate) / (lastDate - firstDate) : 0.5;
+      var x = byGame ? i / (recordCount - 1) : lastDate > firstDate ? (date - firstDate) / (lastDate - firstDate) : 0.5;
       return {
+        rating: value,
         x: padX + x * (right - padX),
         y: h - padY - ((value - low) / (high - low)) * (h - padY * 2)
       };
     });
 
-    chartGeometry = { points: points, coords: coords, width: w, left: padX, right: right };
+    // Thin only the drawn path. Real ordinal positions and all keyboard /
+    // pointer targets survive, even when years of results share one pixel.
+    chartGeometry = { points: points, coords: coords, width: w, height: h, byGame: byGame };
+    var line = sample(coords).map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
+    var gradient = "elo-fill-" + profileId;
+    var first = coords[0], last = coords[recordCount - 1];
+    var middle = byGame ? (recordCount > 2 ? "Game " + valueHTML(Math.ceil(recordCount / 2)) : "") :
+      esc(chartDate((firstDate + lastDate) / 2));
 
     var ticks = [0, 0.25, 0.5, 0.75, 1];
     var grid = ticks.map(function (f) {
@@ -1292,7 +1531,7 @@
     }).join("");
 
     return '<div class="chart-wrap" tabindex="0" role="group" ' +
-        'aria-label="Rating history — hover, or use the arrow keys, to read individual games">' +
+        'aria-label="Rating history — hover, tap or use the arrow keys to inspect games. Home and End jump to the first and last ratings.">' +
       '<div class="pf-plot"><div class="pf-scale" aria-hidden="true">' + ticks.map(function (f) {
         return '<span>' + Math.round(high - f * (high - low)) + '</span>';
       }).join("") + '</div>' +
@@ -1300,18 +1539,21 @@
         'aria-label="' + (recordCount === 1 ? 'One recorded rating, ' + min + ' Elo, ' + esc(chartDate(points[0].date)) :
           'Rating history from ' + min + " to " + max + ' over ' + recordCount + ' recorded ratings') + '">' +
         grid +
-        (coords.length > 1 ? '<polyline class="chart-line" points="' +
-          coords.map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ") + '"/>' : '') +
-        '<circle class="pf-last-point" r="3.5" cx="' + coords[coords.length - 1].x + '" cy="' + coords[coords.length - 1].y + '"/>' +
+        (recordCount > 1 ? '<defs><linearGradient id="' + gradient + '" x2="0" y2="1" gradientUnits="objectBoundingBox">' +
+          '<stop stop-color="currentColor" stop-opacity=".32"/><stop offset="1" stop-color="currentColor" stop-opacity=".015"/>' +
+          '</linearGradient></defs><polygon fill="url(#' + gradient + ')" points="' + first.x + ',' + (h - padY) + ' ' + line +
+          ' ' + last.x + ',' + (h - padY) + '"/><polyline class="chart-line" points="' + line + '"/>' : '') +
+        (byGame && recordCount <= 12 ? coords.slice(0, -1).map(function (c) {
+          return '<circle class="pf-point" r="2.8" cx="' + c.x + '" cy="' + c.y + '"/>';
+        }).join("") : '') +
+        '<circle class="pf-last-point" r="3.5" cx="' + last.x + '" cy="' + last.y + '"/>' +
         '<line class="chart-cursor" x1="0" x2="0" y1="' + padY + '" y2="' + (h - padY) + '"/>' +
         '<circle class="chart-dot" r="4" cx="0" cy="0"/>' +
       "</svg></div>" +
-      /* The period also determines the axis. A quiet week remains visible
-         at the end even when the player's last game was earlier. */
       '<div class="chart-dates">' +
-        "<span>" + esc(chartDate(firstDate)) + "</span>" +
-        '<span class="pf-chart-middle">' + esc(chartDate((firstDate + lastDate) / 2)) + '</span>' +
-        "<span>" + esc(chartDate(lastDate)) + "</span>" +
+        "<span>" + (byGame ? "Game 1" : esc(chartDate(firstDate))) + "</span>" +
+        '<span class="pf-chart-middle">' + middle + '</span>' +
+        "<span>" + (byGame ? "Game " + valueHTML(recordCount) : esc(chartDate(lastDate))) + "</span>" +
       "</div>" +
       '<div class="chart-tip" aria-live="polite"></div>' +
     "</div>";
@@ -1351,7 +1593,7 @@
             valueHTML(diff, "signed") + "</i>"
           : "") +
         "<em>" + esc(chartDate(point.date)) +
-          (point.games != null ? " · game " + valueHTML(point.games) : "") +
+          (geo.byGame ? " · Game " + valueHTML(index + 1) : point.games != null ? " · Career game " + valueHTML(point.games) : "") +
         "</em>";
 
       /* The label rides the point. Clamped so it can't hang off either end
@@ -1361,6 +1603,8 @@
       var pixel = plotBox.left - wrapBox.left + at.x / geo.width * plotBox.width;
       var half = tip.offsetWidth / 2;
       tip.style.left = Math.max(half, Math.min(wrapBox.width - half, pixel)) + "px";
+      // Place the readout in the opposite half so it leaves the dot visible.
+      tip.style.top = at.y < geo.height / 2 ? Math.max(0, plotBox.height - tip.offsetHeight) + "px" : "0";
 
       wrap.classList.add("is-active");
     }
@@ -1384,13 +1628,24 @@
       return left && Math.abs(geo.coords[left - 1].x - units) < Math.abs(geo.coords[left].x - units) ? left - 1 : left;
     }
 
+    wrap.addEventListener("pointerdown", function (e) { show(indexAt(e.clientX)); });
     wrap.addEventListener("pointermove", function (e) { show(indexAt(e.clientX)); });
-    wrap.addEventListener("pointerleave", clear);
+    wrap.addEventListener("pointerleave", function (event) {
+      // Touch devices send pointerleave immediately after a tap.
+      if (event.pointerType !== "touch") clear();
+    });
+    wrap.addEventListener("pointercancel", clear);
     wrap.addEventListener("blur", clear);
     wrap.addEventListener("focus", function () {
       if (active < 0) show(geo.coords.length - 1);
     });
     wrap.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { clear(); return; }
+      if (e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        show(e.key === "Home" ? 0 : geo.coords.length - 1);
+        return;
+      }
       var step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (!step) return;
       e.preventDefault();
@@ -1403,6 +1658,7 @@
   var ledgerModel = null;
   var MATCH_PAGE_SIZE = 8;
   function ledgerView() { return state.pair || state.clanView; }
+  function ledgerSelection() { return ledgerView().selection || ledgerView(); }
   function soloLadder(ladder) { return /(?:^|_)1v1(?:_|$)/.test(ladder); }
 
   function agreedOutcome(players) {
@@ -1437,14 +1693,16 @@
       var teams = members.map(function (p) { return p.team; }).filter(function (team) { return team != null; });
       if (!game.vsAI && new Set(teams).size < teams.length) together++;
     });
-    var pairs = !pair && soloLadder(scope.ladder) ? [] : AOE.warband(games.map(function (entry) { return entry.game; }), 1);
+    var names = new Map(state.roster.map(function (player) { return [player.profileId, player.name]; }));
+    var pairs = !pair && soloLadder(scope.ladder) ? [] : AOE.warband(games.map(function (entry) { return entry.game; }), 1, names);
     var partnership = pair && pairs.find(function (p) { return p.key === pair.key; });
     return { games: games, records: records, pairs: pairs, partnership: partnership, together: together, players: players.size };
   }
 
   function activityHTML(games, period) {
     var bins = Array(24).fill(0), end = state.asOf;
-    var start = periodStart(period) || (games.length ? Date.parse(games[games.length - 1].game.date) : end);
+    var all = periodData("all").games;
+    var start = periodStart(period) || (all.length ? Date.parse(all[all.length - 1].date) : end);
     var span = Math.max(1, end - start);
     games.forEach(function (entry) {
       var i = Math.floor((Date.parse(entry.game.date) - start) / span * bins.length);
@@ -1463,28 +1721,48 @@
   }
 
   function summaryHTML(model) {
-    var scope = ledgerView(), wins = model.records.filter(function (entry) { return entry.result.won; }).length;
-    var lengths = AOE.durationStats(model.records);
+    var scope = model ? ledgerView() : ledgerSelection();
     function metric(label, value, note) {
       return '<div><dt>' + label + '</dt><dd>' + value + '</dd>' +
         (note ? '<dd class="cs-note">' + esc(note) + '</dd>' : '') + '</div>';
     }
+    // Keep filters and breakdowns in place while the match file arrives.
+    // Empty labels reserve the same responsive rows without inventing counts.
+    if (!model) {
+      return '<dl class="cs-metrics" aria-hidden="true">' +
+        metric("Matches", "—") + metric("Win rate", "—", "\u00a0") +
+        metric(soloLadder(scope.ladder) ? "Active players" : "Played together", "—", "\u00a0") +
+        metric("Average length", "—") + '</dl>' +
+        '<div class="cs-activity" aria-hidden="true"><span>Match activity</span><div class="cs-bars"></div></div>';
+    }
+    var wins = model.records.filter(function (entry) { return entry.result.won; }).length;
+    var lengths = AOE.durationStats(model.records);
     var key = state.pair ? "duo-" + state.pair.key : "clan";
-    var record = model.records.length ? wins + "W · " + (model.records.length - wins) + "L" : "";
+    var record = model.records.length ? countFormat.format(wins) + "W · " + countFormat.format(model.records.length - wins) + "L" : "";
+    var sample = model.games.length !== model.records.length ? countFormat.format(model.records.length) + " decided" : "";
     var third = state.pair ? metric("Best win streak", valueHTML(model.partnership && model.partnership.bestRun)) :
       soloLadder(scope.ladder) ? metric("Active players", valueHTML(model.players)) : metric("Played together", valueHTML(model.together),
         model.games.length ? countLabel(100 * model.together / model.games.length, "percent") + " of matches" : "");
-    return '<dl class="cs-metrics">' + metric("Matches", countHTML(key + "-matches", model.games.length)) +
+    return '<dl class="cs-metrics">' + metric("Matches", countHTML(key + "-matches", model.games.length), sample) +
       metric("Win rate", countHTML(key + "-rate", model.records.length ? wins / model.records.length * 100 : null, "percent"), record) +
       third + metric("Average length", valueHTML(lengths && lengths.average, "duration")) +
       '</dl>' + activityHTML(model.games, scope.period);
   }
 
   function renderLedgerTabs() {
-    syncModes($("#ledgerTabs"), "data-ledger", ledgerView().ladder);
+    syncModes($("#ledgerTabs"), "data-ledger", ledgerSelection().ladder);
   }
 
-  function renderLedger(animate) {
+  function renderLedger(animate, tweenCounts) {
+    var view = ledgerView();
+    if (state.feedReady && view.selection) {
+      view.ladder = view.selection.ladder;
+      view.period = view.selection.period;
+      view.selection = null;
+      view.page = 0;
+      view.showAll = false;
+      state.openMatch = null;
+    }
     renderLedgerTabs();
     renderPeriod("ledger");
     var heading = state.pair ? esc(state.pair.a) + ' <span class="cs-plus">+</span> ' + esc(state.pair.b) : 'Clan statistics<span class="period">.</span>';
@@ -1496,47 +1774,63 @@
     }
     $("#matchesTitle").textContent = state.pair ? "Shared matches" : "Match history";
     renderLedgerMore();
+    var summary = $("#ledgerStats");
+    var waiting = !state.feedReady && !state.rosterError && !state.feedError;
+    summary.setAttribute("aria-busy", String(waiting));
     if (!state.feedReady) {
-      var message = state.feedError ? "Match history unavailable." : "Loading matches…";
+      summary.innerHTML = waiting ? summaryHTML(null) : "";
+      var message = waiting ? "Loading matches…" : "Match history unavailable.";
       $("#clanBreakdown").innerHTML = $("#clanFeed").innerHTML = '<p class="cs-empty">' + message + '</p>';
+      renderBreakdown(false);
       return;
     }
     ledgerModel = buildLedgerModel();
-    var previous = animate === true ? clanCounters.capture() : null;
+    var previous = animate || tweenCounts ? clanCounters.capture() : null;
     if (!previous) clanCounters.finish();
-    var summary = $("#ledgerStats"), from = animate ? panelHeight(summary) : null;
+    var from = animate ? panelHeight(summary) : null;
     summary.innerHTML = summaryHTML(ledgerModel);
     if (animate) transitionPanel(summary, from, null, true);
     if (previous) clanCounters.animate(previous);
     renderBreakdown(animate);
     renderFeed(animate);
-    statusOK($("#ledgerStatus"), sourceLabel());
+  }
+
+  function updateLedgerStats() {
+    transitionStats($("#ledger"), function (snapshot) { renderLedger(!snapshot, true); });
   }
 
   function setLedgerScope(ladder, period) {
-    var view = ledgerView();
-    if (ladder === view.ladder && period === view.period) return;
-    view.ladder = ladder;
-    view.period = period;
-    view.page = 0;
-    view.showAll = false;
-    state.openMatch = null;
-    renderLedger(true);
+    var selected = ledgerSelection();
+    if (ladder === selected.ladder && period === selected.period) return;
+    ledgerView().selection = { ladder: ladder, period: period };
+    if (!state.feedReady) { renderLedger(); return; }
+    renderLedgerTabs();
+    renderPeriod("ledger");
+    updateLedgerStats();
   }
 
   function renderLedgerMore() {
     var host = $("#ledgerMore");
-    host.hidden = !state.feedError;
-    host.innerHTML = state.feedError ? '<button type="button" class="button button--ghost" id="ledgerMoreBtn">Retry loading history</button>' : "";
+    host.hidden = !state.feedError && !state.rosterError;
+    host.innerHTML = host.hidden ? "" : '<button type="button" class="button button--ghost" id="ledgerMoreBtn">' +
+      (state.snapshotChanged ? 'Reload updated data' : state.rosterError ? 'Retry loading data' : 'Retry loading history') + '</button>';
   }
 
   $("#ledgerTabs").addEventListener("click", function (e) {
     var tab = e.target.closest("[data-ledger]");
     if (!tab) return;
-    setLedgerScope(tab.dataset.ledger, ledgerView().period);
+    setLedgerScope(tab.dataset.ledger, ledgerSelection().period);
   });
+  function retryData() {
+    if (state.snapshotChanged) { window.location.reload(); return; }
+    if (state.rosterError) loadRoster();
+    else if (state.feedError) loadFeed();
+  }
   $("#ledgerMore").addEventListener("click", function (e) {
-    if (e.target.closest("#ledgerMoreBtn")) loadFeed();
+    if (e.target.closest("#ledgerMoreBtn")) retryData();
+  });
+  $("#rosterStatus").addEventListener("click", function (e) {
+    if (e.target.closest("[data-retry]")) retryData();
   });
 
   function renderFeed(animate) {
@@ -1554,8 +1848,12 @@
       var game = entry.game, id = String(game.matchId), outcome = entry.result;
       var open = state.openMatch === id;
       var names = entry.members.map(function (p) { return p.name; }).join(" · ");
-      var subtitle = state.pair ? (game.lineup || []).filter(function (p) { return state.pair.ids.includes(p.profileId); })
-        .map(function (p) { return p.civ; }).filter(Boolean).join(" · ") : names;
+      // Match the heading and the pairing table even when the API returns
+      // teammates in a different order or omits one player's civilisation.
+      var subtitle = state.pair ? state.pair.players.map(function (player) {
+        var pick = game.lineup.find(function (p) { return p.profileId === player.profileId; });
+        return pick && pick.civ || "—";
+      }).join(" · ") : names;
       return '<div class="feed-item' + (open ? " feed-item--open" : "") + '"><button type="button" class="feed-row" data-match="' + esc(id) +
         '" aria-expanded="' + open + '"' + (open ? ' aria-controls="match-' + esc(id) + '"' : '') + '><span class="feed-row__mark ' + outcome.cls + '" aria-label="' + esc(outcome.label) + '">' + outcome.mark + '</span>' +
         '<span class="feed-row__who"><b>' + esc(game.map || "Unknown map") + '</b><em>' + esc(subtitle) + '</em></span>' +
@@ -1571,11 +1869,14 @@
     if (!button || button.disabled || !ledgerModel) return;
     ledgerView().page += Number(button.dataset.page);
     state.openMatch = null;
-    renderFeed(true);
-    if (e.detail === 0 && button.disabled) {
-      var available = $("#matchPages button:not(:disabled)");
-      if (available) available.focus({ preventScroll: true });
-    }
+    transitionStats($("#clanFeed"), function (snapshot) {
+      var restoreFocus = e.detail === 0 && document.activeElement === button;
+      renderFeed(!snapshot);
+      if (restoreFocus && button.disabled) {
+        var available = $("#matchPages button:not(:disabled)");
+        if (available) available.focus({ preventScroll: true });
+      }
+    });
   });
 
   /* Both full line-ups. The opponents are kept for this one panel —
@@ -1727,7 +2028,8 @@
       (duo ? '<th scope="col" class="cs-form">' + (sort === "run" ? "Win streak" : "Last 5") + '</th>' : '');
     var names = combinations ? state.pair.players.map(function (p) { return '<th class="cs-civ-col" scope="col">' + esc(p.name) + '</th>'; }).join("") :
       '<th scope="col">' + name + '</th>';
-    return '<table class="cs-table' + (duo ? ' cs-table--duos' : '') + '"><thead><tr>' + names + head + '</tr></thead><tbody>' +
+    var variant = combinations ? ' cs-table--pairings' : duo ? ' cs-table--duos' + (sort === "run" ? ' cs-table--streak' : '') : '';
+    return '<table class="cs-table' + variant + '"><thead><tr>' + names + head + '</tr></thead><tbody>' +
       rows.map(function (row) {
         var extra = countries ? '<td>' + valueHTML(row.share, "percent") + '</td>' :
           '<td>' + valueHTML(row.wins) + '–' + valueHTML(row.games - row.wins) + '</td><td>' + valueHTML(row.winRate, "percent") + '</td>' +
@@ -1741,8 +2043,7 @@
   }
 
   function renderBreakdown(animate, toggleRows) {
-    if (!ledgerModel) return;
-    var view = ledgerView(), solo = soloLadder(view.ladder);
+    var view = ledgerView(), solo = soloLadder(ledgerSelection().ladder);
     var hideDuos = Boolean(state.pair || solo);
     var tab = (view.tab === "duos" && hideDuos) || (view.tab === "formats" && solo) ? "map" : view.tab;
     var tabs = $("#breakdownViews"), tabHeight = animate ? panelHeight(tabs) : null;
@@ -1761,8 +2062,11 @@
     });
     picker.value = order;
     if (animate) transitionPanel(tabs, tabHeight, null, false);
+    if (!ledgerModel) return;
     var rows = breakdownRows(tab);
-    if (order === "win") rows = rows.filter(function (row) { return row.games >= 10; }).sort(function (a,b) { return b.winRate - a.winRate || b.games - a.games; });
+    if (order === "win") rows = rows.filter(function (row) { return row.games >= 10; }).sort(function (a,b) {
+      return b.wins / b.games - a.wins / a.games || b.games - a.games;
+    });
     if (order === "run") rows = rows.slice().sort(function (a,b) { return b.currentRun - a.currentRun || b.games - a.games; });
     var labels = { duos: "duos", map: "maps", civ: state.pair ? "pairings" : "civilisations", formats: "formats", opponents: "countries" };
     var empty = order === "win" ? "No entries with 10 or more " + (tab === "civ" && !state.pair ? "picks." : "matches.") :
@@ -1794,11 +2098,15 @@
     var view = ledgerView();
     if (view.tab === button.dataset.view && !view.showAll && view.sort === "volume") return;
     view.tab = button.dataset.view; view.showAll = false; view.sort = "volume";
-    renderBreakdown(true);
+    updateBreakdown();
   });
+  function updateBreakdown() {
+    if (!ledgerModel) { renderBreakdown(false); return; }
+    transitionStats($("#clanBreakdown"), function (snapshot) { renderBreakdown(!snapshot); });
+  }
   $("#breakdownSort").addEventListener("change", function (e) {
     var view = ledgerView(); view.sort = e.target.value; view.showAll = false;
-    renderBreakdown(true);
+    updateBreakdown();
   });
   $("#breakdownMore").addEventListener("click", function () {
     if (ledgerView().showAll) anchorCollapse(this, $("#clanBreakdown"));
@@ -1826,7 +2134,12 @@
     state.openMatch = null;
     renderLedger(true);
     var button = $('#clanBreakdown [data-pair="' + key + '"]') || $("#breakdownViews [aria-pressed=true]");
-    if (button) button.focus({ preventScroll: true });
+    if (!button) return;
+    button.focus({ preventScroll: true });
+    var rect = button.getBoundingClientRect();
+    if (rect.top < header.getBoundingClientRect().bottom + 8 || rect.bottom > window.innerHeight - 8) {
+      button.scrollIntoView({ block: "center", behavior: motionPreference.matches ? "instant" : "smooth" });
+    }
   });
   window.addEventListener("hashchange", function () {
     if (window.location.hash !== "#duos") return;
@@ -1839,30 +2152,64 @@
   /* ---------- boot ---------- */
   var ladderIds = CLAN.ladders.map(function (l) { return l.id; });
 
-  AOE.fetchRoster(CLAN.clanTag, ladderIds).then(function (members) {
-    var meta = AOE.snapshotNow();
-    var updated = meta && new Date(meta.updatedAt).getTime();
-    if (isFinite(updated) && updated > 0) state.asOf = updated;
-    state.roster = members.filter(function (m) {
-      return CLAN.hidden.indexOf(m.name) === -1;
+  // The initial anchor can move as fonts, roster rows and match history arrive.
+  // Stop following it as soon as the visitor takes control of the page.
+  var entryHash = window.location.hash;
+  if (/^#(roster|ledger|duos|cities|join)$/.test(entryHash)) {
+    ["wheel", "pointerdown", "touchmove", "keydown"].forEach(function (event) {
+      window.addEventListener(event, function () { entryHash = ""; }, { passive: true, once: true });
     });
-    if (window.GG_LIVE) window.GG_LIVE.start(state.roster);
-    state.roster.forEach(function (m) { registerModes(m.ladders); });
-    syncModes(switchEl, "data-ladder", state.rosterLadder);
+  } else entryHash = "";
+  function alignEntry() {
+    if (!entryHash) return;
+    function align() {
+      requestAnimationFrame(function () {
+        if (entryHash && entryHash === window.location.hash) {
+          $(entryHash).scrollIntoView({ behavior: "instant", block: "start" });
+        }
+      });
+    }
+    if (document.fonts) document.fonts.ready.then(align);
+    else align();
+  }
 
-    statusOK($("#rosterStatus"), sourceLabel());
-    renderRoster();
-    loadCountryTotals();
-    loadAvatars();
-    return loadFeed();
-  }).catch(function () {
-    statusFail($("#rosterStatus"), "Stored data unavailable");
-    statusFail($("#ledgerStatus"), "Stored data unavailable");
-    $("#rosterTable").innerHTML =
-      '<div class="state">The saved data is unavailable. Please try again later.</div>';
-    $("#clanBreakdown").innerHTML = $("#clanFeed").innerHTML =
-      '<div class="state">Unavailable.</div>';
-  });
+  function loadRoster() {
+    state.rosterError = false;
+    $("#rosterStatus").textContent = "Loading ladder…";
+    $("#ledgerStatus").textContent = "Loading…";
+    $("#rosterTable").setAttribute("aria-busy", "true");
+    $("#rosterTable").innerHTML = '<div class="state">Loading the ladder…</div>';
+    renderLedger();
+    AOE.fetchRoster(CLAN.clanTag, ladderIds).then(function (members) {
+      state.asOf = Date.parse(AOE.snapshotNow().updatedAt);
+      state.roster = members.filter(function (m) {
+        return CLAN.hidden.indexOf(m.name) === -1;
+      });
+      state.roster.forEach(function (m) { registerModes(m.ladders); });
+      // Honour a mode selected before the roster itself arrived. The current
+      // Elo can already be shown while the match history is still loading.
+      state.rosterLadder = requestedRoster.ladder;
+      state.rosterPeriod = requestedRoster.period;
+      syncModes(switchEl, "data-ladder", requestedRoster.ladder);
+      renderRoster();
+      $("#rosterTable").removeAttribute("aria-busy");
+      loadFeed();
+      alignEntry();
+      loadCountryTotals();
+      loadAvatars();
+      if (window.GG_LIVE) window.GG_LIVE.start(state.roster);
+    }, function () {
+      state.rosterError = true;
+      statusFail($("#ledgerStatus"), "Stored data unavailable");
+      $("#rosterStatus").innerHTML = '<button type="button" class="retry-data" data-retry>Retry loading data</button>';
+      $("#rosterTable").removeAttribute("aria-busy");
+      $("#rosterTable").innerHTML = '<div class="state">The saved roster is unavailable.</div>';
+      renderPeriod("roster");
+      renderLedger();
+      alignEntry();
+    });
+  }
+  loadRoster();
 
   /* One request for the whole roster's stored identity cards — avatars, platform,
      all-time games and drops. Purely additive: if it fails the roster keeps
@@ -1887,7 +2234,8 @@
     if (state.feedLoading) return;
     state.feedLoading = true;
     state.feedError = false;
-    $("#ledgerStatus").textContent = "Loading matches…";
+    $("#rosterStatus").textContent = "Loading matches…";
+    $("#ledgerStatus").textContent = "Loading…";
     renderPeriod("roster");
     paintDossier();
     renderLedger();
@@ -1895,34 +2243,29 @@
     return AOE.fetchClanFeed(ids).then(function (result) {
       state.feedLoading = false;
       state.feedReady = true;
+      $("#rosterStatus").textContent = "";
+      $("#ledgerStatus").textContent = "";
       state.feedHistoryComplete = result.historyComplete !== false;
       state.feed = result.rows;
-      state.games = result.games.sort(function (a, b) { return Date.parse(b.date) - Date.parse(a.date) || b.matchId - a.matchId; });
+      state.games = result.games;
       preparePeriods();
 
-      renderRoster();
+      if (rosterSelectionChanged()) updateRosterStats();
+      else renderRoster();
       paintDossier();
       renderLedger();
-      // Saved roster data and webfonts change the height above this deep link.
-      // Align after both have rendered so the panel title clears the header.
-      if (window.location.hash === "#duos") {
-        var alignDuos = function () {
-          requestAnimationFrame(function () { $("#duos").scrollIntoView({ behavior: "instant", block: "start" }); });
-        };
-        var afterFonts = function () {
-          if (document.readyState === "complete") alignDuos();
-          else window.addEventListener("load", alignDuos, { once: true });
-        };
-        if (document.fonts) document.fonts.ready.then(afterFonts);
-        else afterFonts();
-      }
-    }, function () {
+      alignEntry();
+    }, function (error) {
       state.feedLoading = false;
       state.feedError = true;
-      renderPeriod("roster");
+      if (error.name === "SnapshotChanged") state.snapshotChanged = true;
+      updateRosterStats();
       paintDossier();
       renderLedger();
-      statusFail($("#ledgerStatus"), "Feed unavailable");
+      $("#rosterStatus").innerHTML = '<button type="button" class="retry-data" data-retry>' +
+        (state.snapshotChanged ? 'Reload updated data' : 'Retry loading history') + '</button>';
+      statusFail($("#ledgerStatus"), state.snapshotChanged ? "Stored data has changed" : "Feed unavailable");
+      alignEntry();
     });
   }
 

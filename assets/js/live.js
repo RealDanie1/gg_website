@@ -106,6 +106,7 @@ window.GG_LIVE = (function () {
       if (!Number.isSafeInteger(id) || id < 1) return;
       if (event.type === "matchRemoved") { remove(id); return; }
       if (event.type !== "matchAdded" && event.type !== "matchUpdated") return;
+      if (data.players != null && !Array.isArray(data.players)) return;
       var match = Object.assign({}, matches.get(id), data, {matchId:id});
       var players = (match.players || []).filter(function (p) { return p && (p.status === "player" || p.status === "ai" || !p.status); });
       if (match.finished || !players.some(function (p) { return ids.has(Number(p.profileId)); })) { remove(id); return; }
@@ -120,7 +121,12 @@ window.GG_LIVE = (function () {
     function clearMatches() { cards.forEach(function (card) { card.remove(); }); cards.clear(); matches.clear(); visibility(); }
     function connect() {
       if (document.hidden || socket || !window.WebSocket) return;
-      var ws = new WebSocket("wss://socket.aoe2companion.com/listen?handler=ongoing-matches&language=en&profile_ids=" + Array.from(ids).join(","));
+      // A privacy setting can block construction before onclose can run.
+      // This optional connection must never interrupt the saved statistics.
+      var ws;
+      try {
+        ws = new WebSocket("wss://socket.aoe2companion.com/listen?handler=ongoing-matches&language=en&profile_ids=" + Array.from(ids).join(","));
+      } catch (error) { return; }
       socket = ws;
       ws.onmessage = function (e) {
         if (ws !== socket) return;
@@ -140,7 +146,8 @@ window.GG_LIVE = (function () {
       if (!linked.length) return;
       Promise.all(linked.map(function (m) {
         var login = channels[m.profileId].toLowerCase();
-        return fetch("https://data.aoe2companion.com/api/twitch/live?channel=" + login, {signal:AbortSignal.timeout(12000)}).then(function (r) {
+        var options = window.AbortSignal && window.AbortSignal.timeout ? { signal: window.AbortSignal.timeout(12000) } : {};
+        return fetch("https://data.aoe2companion.com/api/twitch/live?channel=" + login, options).then(function (r) {
           if (r.ok) return r.json();
         }).then(function (s) {
           if (s && s.type === "live" && String(s.user_login).toLowerCase() === login) {

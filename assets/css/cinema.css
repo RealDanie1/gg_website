@@ -5,7 +5,7 @@
 @font-face { font-family: "GG Cinema Mono"; src: local("IBM Plex Mono"); }
 
 .cinema {
-  --cinema-nav: 76px;
+  --cinema-nav: var(--header-height);
   --projection-scale: .925;
   --cinema-height: calc(100svh - var(--cinema-nav));
   --display: "GG Cinema Display",Impact,"Arial Narrow",sans-serif;
@@ -15,7 +15,7 @@
   scroll-margin-top: var(--cinema-nav);
   color: #f0eee8;
   font: 16px/normal Arial,sans-serif;
-  min-height: 320px;
+  min-height: 230px;
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -151,7 +151,8 @@
   top: var(--screen-center);
   transform: translate(-50%, -50%);
   width: calc(var(--screen-width) * var(--projection-scale));
-  transition: width var(--panel-duration) var(--ease), top var(--panel-duration) var(--ease);
+  transition: width var(--panel-duration) var(--ease), top var(--panel-duration) var(--ease),
+    aspect-ratio var(--panel-duration) var(--ease);
   height: auto;
   aspect-ratio: 16 / 9;
   display: block;
@@ -166,7 +167,7 @@
   isolation: isolate;
   background: transparent;
   cursor: zoom-in;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 
 .cinema__slide, .cinema__slide img {
@@ -194,7 +195,21 @@
 
 .cinema__slide img { object-fit: cover; object-position: center; user-select: none; }
 
-.cinema.cinema__front .cinema__screen { width: calc(min(96%, 73svh * 16 / 9) * var(--projection-scale)); top: 45%; cursor: zoom-out; }
+/* The theater has a fixed aperture. Front row shows the entire wide shot
+   and reserves space for the controls even on a short landscape phone. */
+.cinema.cinema__front .cinema__screen {
+  width: min(95vw, calc((var(--cinema-height) - 7.5rem) * var(--city-ratio, 2.28)));
+  aspect-ratio: var(--city-ratio, 2.28);
+  top: calc(50% - 2.8rem);
+  cursor: zoom-out;
+}
+.cinema__front .cinema__slide img { object-fit: contain; }
+#cityAnnouncement:not(.sr-only) {
+  position: absolute; top: 1rem; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 90%; padding: .6rem 1rem; text-align: center;
+  background: var(--panel); font: var(--fs-small)/1.4 var(--sans);
+}
+html:has(#cityDrawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
 
 .cinema.cinema__front .cinema__house { opacity: 0; }
 
@@ -315,10 +330,11 @@
 }
 
 .cinema__drawer {
+  --drawer-pad: clamp(15px,2.3vw,32px);
   width: min(1000px,90vw);
   max-height: 85vh;
   max-height: 85svh;
-  padding: clamp(15px,2.3vw,32px);
+  padding: var(--drawer-pad);
   background: #0a0c0e;
   color: var(--bone);
   border: 1px solid #36383a;
@@ -346,6 +362,8 @@
 }
 
 .cinema__drawer-head {
+  position: sticky; top: calc(-1 * var(--drawer-pad)); z-index: 1;
+  background: var(--black-2); padding-block: .4rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -366,6 +384,7 @@
 .cinema__reels { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; }
 
 .cinema__reel {
+  scroll-margin-block-start: 4.5rem;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -411,7 +430,6 @@
     --left-x: 22.7%;
     --right-x: 77.2%;
   }
-  .cinema.cinema__front .cinema__screen { width: calc(min(96%, 67svh * 16 / 9) * var(--projection-scale)); top: 47%; }
   .cinema__air {
     left: 18%;
     top: 19%;
@@ -444,14 +462,19 @@
   .cinema__count { margin-right: auto; }
   .cinema__drawer { width: 94%; }
   .cinema__crest { opacity: .43; }
+  .cinema.cinema__front .cinema__screen { top: calc(50% - 4.25rem); }
 }
 
 @media (max-height:550px) and (orientation:landscape) {
   /* The site header shares this short viewport with the front-row screen.
      Place its caption on one line and let the touch targets extend around the icons. */
-  .cinema__front .cinema__picker { display: flex; align-items: center; gap: 12px; }
-  .cinema__front .cinema__title { margin-top: 0; }
-  .cinema__front .cinema__tools { margin-block: -4px; }
+  .cinema.cinema__front .cinema__screen {
+    width: min(95vw, calc((var(--cinema-height) - 4.5rem) * var(--city-ratio, 2.28)));
+    top: calc(50% - 1.65rem);
+  }
+  .cinema__picker { display: flex; align-items: center; gap: 12px; }
+  .cinema .cinema__title { margin-top: 0; }
+  .cinema .cinema__tools { margin-block: -4px; }
   .cinema__hud {
     left: 4%;
     right: 4%;
@@ -459,7 +482,7 @@
     padding-top: 4px;
   }
   .cinema__title { font-size: 22px; }
-  .cinema__kicker { font-size: 11px; }
+  .cinema__kicker { font-size: var(--fs-micro); }
   .cinema__drawer { max-height: 94svh; }
   .cinema__drawer-head { margin-bottom: 8px; }
   .cinema__reels { gap: 6px; }
@@ -477,7 +500,9 @@
 .cinema button:focus-visible { outline: 2px solid #e4595f; outline-offset: 4px; }
 .cinema .cinema__screen:focus-visible { outline-offset: calc(var(--rim) + 3px); }
 .cinema__drawer { margin: auto; }
-@media (max-width: 560px) { .cinema { --cinema-nav: 64px; } }
+@media (max-width: 650px) and (orientation: landscape) {
+  .cinema__kicker, .cinema__count { display: none; }
+}
 @media print {
   .cinema { height: auto; min-height: 0; aspect-ratio: 16 / 9; }
   .cinema__tools, .cinema__drawer, .cinema__air { display: none; }

@@ -16,11 +16,9 @@
   <link rel="icon" href="assets/img/logo-small.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/img/logo.png">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preload" as="image" href="assets/img/hero-castle.webp">
-  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 
+  <link rel="stylesheet" href="assets/css/fonts.css">
   <link rel="stylesheet" href="assets/css/styles.css">
   <link rel="stylesheet" href="assets/css/player-profile.css">
   <link rel="stylesheet" href="assets/css/roster.css">
@@ -50,6 +48,9 @@
       <span>GG Clan</span>
     </a>
 
+    <button class="burger" id="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav">
+      <i></i><i></i><i></i>
+    </button>
     <nav class="nav" id="nav" aria-label="Primary">
       <a href="#creed">About us</a>
       <a href="#roster">Roster</a>
@@ -60,9 +61,6 @@
     <a class="header__discord" data-discord href="#join" aria-label="Join GG Clan on Discord" title="Join Discord">
       <svg aria-hidden="true" focusable="false"><use href="#i-discord"></use></svg>
     </a>
-    <button class="burger" id="burger" aria-label="Menu" aria-expanded="false" aria-controls="nav">
-      <i></i><i></i><i></i>
-    </button>
   </div>
 </header>
 
@@ -118,11 +116,8 @@
     <div class="wrap">
       <section id="liveMatches" aria-label="Live clan activity" hidden></section>
       <div class="lineup__mast">
-        <div class="lineup__title">
-          <h2 id="rosterTitle">Roster<span class="period">.</span></h2>
-          <p id="rosterCount"></p>
-        </div>
-        <p class="lineup__refresh" id="rosterStatus">Loading ladder…</p>
+        <h2 id="rosterTitle">Roster<span class="period">.</span></h2>
+        <p class="lineup__refresh" id="rosterStatus" role="status">Loading ladder…</p>
       </div>
       <div class="stats-toolbar lineup__filters">
         <div class="segmented" id="ladderSwitch" role="group" aria-label="Choose game mode"></div>
@@ -133,7 +128,7 @@
         <label class="lineup__mobile-sort" hidden><span class="sr-only">Sort roster</span><select id="rosterSortSelect" aria-label="Sort roster"></select></label>
       </div>
       <p class="sr-only" id="rosterSortStatus" role="status"></p>
-      <div class="roster" id="rosterTable">
+      <div class="roster" id="rosterTable" aria-busy="true">
         <div class="state">Loading the ladder…</div>
       </div>
     </div>
@@ -147,7 +142,7 @@
           <button type="button" id="backToDuos" hidden><span aria-hidden="true">←</span> All duos</button>
           <h2 id="ledgerTitle">Clan statistics<span class="period">.</span></h2>
         </div>
-        <p class="lineup__refresh" id="ledgerStatus">Loading…</p>
+        <p class="lineup__refresh" id="ledgerStatus" role="status">Loading…</p>
       </header>
       <div class="stats-toolbar lineup__filters cs-toolbar">
         <div class="segmented" id="ledgerTabs" role="group" aria-label="Statistics game mode"></div>
@@ -181,7 +176,7 @@
           <div class="cs-section-head">
             <h3 id="matchesTitle">Match history</h3>
             <div class="cs-pages" id="matchPages" hidden>
-              <span id="matchPageLabel"></span>
+              <span id="matchPageLabel" aria-live="polite"></span>
               <button type="button" data-page="-1" aria-label="Previous matches">‹</button>
               <button type="button" data-page="1" aria-label="Next matches">›</button>
             </div>

@@ -14,9 +14,8 @@
 
    1. History. The complete clan feed is saved in one file so the
       browser loads it once and can switch every period locally.
-   2. Artwork. Civ and map image URLs are deduped in the store and
-      pasted back on here, which keeps the store small without the
-      page needing to know that happened.
+   2. Artwork. The feed carries a single dictionary of map and civ
+      URLs. Player files only need the independent profile and ratings.
    ============================================================ */
 import { writeFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -46,56 +45,6 @@ async function writeJson(file, value) {
 
 const dateOf = (m) => m.finished || m.started || null;
 
-function durationOf(match) {
-  if (!match.started || !match.finished) return null;
-  const minutes = (new Date(match.finished) - new Date(match.started)) / 60000;
-  return isFinite(minutes) && minutes > 0 ? minutes : null;
-}
-
-/* Store shape -> the shape the page reads, artwork reattached. */
-function hydrate(match, images) {
-  return {
-    matchId: match.matchId,
-    ladder: match.ladder,
-    started: match.started,
-    finished: match.finished,
-    map: match.map,
-    mapImage: (match.map && images.maps[match.map]) || null,
-    players: match.players.map((p) => ({
-      profileId: p.profileId,
-      name: p.name,
-      country: p.country,
-      team: p.team,
-      civ: p.civ,
-      civImage: (p.civ && images.civs[p.civ]) || null,
-      rating: p.rating,
-      ratingDiff: p.ratingDiff,
-      won: p.won
-    }))
-  };
-}
-
-/* One row per game this player was in — the same shape the dossier's
-   charts, form strips and civ/map tallies already expect. */
-function playerRow(match, profileId, images) {
-  const player = match.players.find((p) => p.profileId === profileId);
-  if (!player) return null;
-  return {
-    id: match.matchId,
-    ladder: match.ladder,
-    date: dateOf(match),
-    durationMinutes: durationOf(match),
-    map: match.map,
-    mapImage: (match.map && images.maps[match.map]) || null,
-    civ: player.civ,
-    civImage: (player.civ && images.civs[player.civ]) || null,
-    won: player.won == null ? null : Boolean(player.won),
-    vsAI: match.players.some((p) => (p.name || "").toUpperCase() === "AI"),
-    rating: player.rating,
-    ratingDiff: player.ratingDiff
-  };
-}
-
 async function main() {
   const started = Date.now();
   database = await openStore();
@@ -111,36 +60,38 @@ async function main() {
     // Rebuilt from scratch every time: a stale page file would be served as truth.
     await rm(PUBLIC, { recursive: true, force: true });
 
-    const memberIds = new Set(roster.map((m) => m.profileId));
+    const counts = new Map(roster.map(m => [m.profileId, 0]));
 
     // Newest first, restricted to games involving the current roster.
     const clanMatches = stored
-      .filter((m) => m.players.some((p) => memberIds.has(p.profileId)))
-      .sort((a, b) => new Date(dateOf(b)) - new Date(dateOf(a)));
+      .filter((m) => m.players.some((p) => counts.has(p.profileId)))
+      .sort((a, b) => Date.parse(dateOf(b)) - Date.parse(dateOf(a)) || b.matchId - a.matchId);
 
-    await writeJson("feed.json", { matches: clanMatches.map((m) => hydrate(m, images)) });
+    for (const match of clanMatches) {
+      for (const player of match.players) {
+        if (counts.has(player.profileId)) counts.set(player.profileId, counts.get(player.profileId) + 1);
+      }
+    }
+    await writeJson("feed.json", { updatedAt: meta.updatedAt, images, matches: clanMatches });
 
     let playerFiles = 0;
     let deepest = { name: null, games: 0 };
     for (const member of roster) {
       const detail = await readJson("players/" + member.profileId + ".json", null);
-      if (!detail) continue;
+      if (!detail) throw new Error("Missing stored profile for " + member.profileId);
       // The mode picker and roster need the small board records before any
       // player is opened. Keep the much larger rating histories on demand.
       for (const [id, board] of Object.entries(detail.boards || {})) {
         if (!member.ladders[id] && (board.games > 0 || board.rating != null)) member.ladders[id] = board;
       }
 
-      const matches = stored
-        .map((m) => playerRow(m, member.profileId, images))
-        .filter(Boolean)
-        .sort((a, b) => new Date(b.date) - new Date(a.date));
-
+      const storedMatches = counts.get(member.profileId);
       await writeJson(path.join("players", member.profileId + ".json"), {
-        detail, matches, historyComplete: Boolean(meta.players && meta.players[member.profileId] && meta.players[member.profileId].historyComplete)
+        updatedAt: meta.updatedAt, detail, storedMatches,
+        historyComplete: Boolean(meta.players && meta.players[member.profileId] && meta.players[member.profileId].historyComplete)
       });
       playerFiles++;
-      if (matches.length > deepest.games) deepest = { name: member.name, games: matches.length };
+      if (storedMatches > deepest.games) deepest = { name: member.name, games: storedMatches };
     }
 
     await writeJson("roster.json", roster);

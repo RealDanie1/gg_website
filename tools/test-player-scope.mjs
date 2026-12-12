@@ -17,7 +17,7 @@ function game(id, daysAgo, ladder, won, map, ai = false) {
   return { matchId: id, ladder, started: when(daysAgo + 1 / 48), finished: when(daysAgo), map,
     players: [
       { profileId: 7, name: "Aster", team: 1, civ: "Goths", won, ratingDiff: won == null ? null : won ? 7 : -5 },
-      { profileId: 8, name: ai ? "AI" : "Opponent", team: 2, won: won == null ? null : !won }
+      { profileId: 8, name: ai ? "AI" : "Opponent", team: 2, civ: "Incas", won: won == null ? null : !won }
     ] };
 }
 const matches = [
@@ -36,6 +36,7 @@ for (const entry of matches.filter(m => [2, 3, 4, 5, 11].includes(m.matchId))) {
   entry.players.push({ profileId: partner.profileId, name: partner.name, team: 1, civ: "Huns", won: entry.players[0].won });
 }
 // Imported lineups can disagree within a team or omit one player's result.
+matches.find(m => m.matchId === 11).players.reverse();
 matches.find(m => m.matchId === 4).players.push(
   { profileId: 10, name: "Other", team: 2, won: true },
   { profileId: 11, name: "Third", team: 3, won: false },
@@ -84,6 +85,10 @@ function element(selector) {
 const panel = element(".player__detail");
 panel.querySelector = element;
 panel.closest = () => ({ remove() {} });
+const chart = {
+  parentElement: { querySelector: element },
+  set outerHTML(value) { profile = profile.replace(/<section class="pf-chart">[\s\S]*?<\/section>/, () => value); }
+};
 const playerRow = element("row");
 playerRow.parentElement = { classList: { toggle() {} }, querySelector: () => panel };
 playerRow.querySelector = element;
@@ -103,7 +108,8 @@ const document = {
 function press(host, attribute, value) {
   const camel = attribute.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
   const target = { ...(attribute === "data-lineup-row" ? playerRow : element("target")), dataset: { [camel]: value },
-    closest: selector => selector.split(", ").includes("[" + attribute + "]") ? target : null,
+    closest: selector => selector === ".pf-chart" && attribute === "data-profile-axis" ? chart :
+      selector.split(", ").includes("[" + attribute + "]") ? target : null,
     hasAttribute: key => key === attribute, getAttribute: key => key === attribute ? value : null };
   const handlers = listeners.get(host + "/click");
   assert.ok(handlers, "No click handler on " + host);
@@ -132,6 +138,26 @@ for (const script of files) {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 await settle();
 assert.ok(!requests.includes("players/7.json"), "Player histories should load on demand.");
+const waitingRoster = element("#rosterTable").innerHTML;
+const waitingLedger = element("#clanBreakdown").innerHTML;
+assert.match(element("#rosterStatus").textContent, /Loading matches/);
+assert.doesNotMatch(element("#rosterCoverage").textContent, /Loading/, "Progress should not resize the filter row");
+assert.match(element("#ledgerStats").innerHTML, /Match activity/);
+assert.doesNotMatch(element("#ledgerStats").innerHTML, /data-count-value/, "Loading should reserve space without showing a false zero");
+press("#ledgerTabs", "data-ledger", "rm_1v1");
+assert.match(element("#ledgerStats").innerHTML, /Active players/);
+press("#breakdownViews", "data-view", "opponents");
+assert.equal(element("#breakdownSort").hidden, true, "Pending selections must update visible controls");
+press("#ledgerTabs", "data-ledger", "rm_team");
+press("#breakdownViews", "data-view", "duos");
+press("#ladderSwitch", "data-ladder", "rm_1v1");
+press("period", "data-period", "all");
+press("clanPeriod", "data-period", "all");
+assert.equal(element("#rosterTable").innerHTML, waitingRoster, "Keep the displayed ladder while match data is pending.");
+assert.equal(element("#clanBreakdown").innerHTML, waitingLedger);
+press("#ladderSwitch", "data-ladder", "rm_team");
+press("period", "data-period", "30");
+press("clanPeriod", "data-period", "30");
 press("#rosterTable", "data-lineup-row", "7");
 assert.match(profile, /data-profile-period="30" aria-pressed="true"/);
 assert.match(profile, /data-profile-ladder="qp_rm_team"/);
@@ -157,25 +183,32 @@ function metric(markup, key) {
 }
 function expectProfile(count, wins, losses, change) {
   assert.equal(metric(profile, "profile-7-matches"), count);
-  assert.ok(profile.includes('<dd class="pf-win">' + wins + '</dd>'));
-  assert.ok(profile.includes('<dd class="pf-loss">' + losses + '</dd>'));
+  assert.ok(profile.includes('<dd class="pf-metric-note">' + (wins + losses) + ' decided</dd>'));
+  assert.ok(profile.includes('<dd class="pf-metric-note">' + wins + 'W · ' + losses + 'L</dd>'));
   if (change != null) assert.equal(metric(profile, "profile-7-change"), change);
 }
 function expectRoster(count) {
   const row = element("#rosterTable").innerHTML.match(/data-lineup-row="7"[\s\S]*?<\/tr>/)?.[0];
   assert.ok(row?.includes('<td class="lineup-matches">' + count + '</td>'));
 }
-function expectChart(days, points, firstDate) {
-  const date = value => new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+function expectChart(points, start) {
   const dates = profile.match(/class="chart-dates">([\s\S]*?)<\/div>/)?.[1] || "";
   assert.match(profile, new RegExp("over " + points + " recorded ratings"));
-  assert.ok(dates.includes(date(firstDate || when(days))) && dates.includes(date(when(0))));
+  assert.ok(dates.includes("<span>Game 1</span>") && dates.includes("<span>Game " + points + "</span>"));
+  const date = value => new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  press("#rosterTable", "data-profile-axis", "date");
+  const calendar = profile.match(/class="chart-dates">([\s\S]*?)<\/div>/)?.[1] || "";
+  assert.ok(calendar.includes(date(when(start))) && calendar.includes(date(when(0))));
+  press("#rosterTable", "data-profile-axis", "game");
+  assert.ok(profile.includes(dates), "Switching scale preserves the selected period");
 }
 expectRoster(9);
 expectProfile(9, 4, 3, 13);
 assert.match(profile, /Border map/);
 assert.doesNotMatch(profile, /Future map|Pending map|AI map|Older map|Oldest map|<select|<details/);
 assert.match(profile, /All maps<\/th><td>7<\/td><td>4–3/);
+assert.match(profile, /GG teammates[\s\S]*?Birch<\/span><\/span><\/th><td>2<\/td><td>1–1<\/td><td>50%/);
+assert.match(profile, /Best win streak<\/dt><dd>2<\/dd>/);
 assert.equal((profile.match(/class="pf-match-delta"/g) || []).length, 5);
 assert.match(profile, /World rank<\/dt><dd>#200/);
 assert.match(profile, /CZ rank<\/dt><dd>#16/);
@@ -184,17 +217,21 @@ assert.match(element("#ladderSwitch").innerHTML, /data-ladder="qp_rm_team"/);
 
 // Change the two scopes independently while the history request is in flight.
 const originalTable = element("#rosterTable").innerHTML;
+const originalProfile = profile;
 press("#rosterTable", "data-profile-period", "90");
-expectProfile(10, 4, 4, 8);
+assert.equal(profile, originalProfile, "Keep the prior profile until the selected rating history is available.");
 assert.equal(element("#rosterTable").innerHTML, originalTable);
 press("#rosterTable", "data-profile-ladder", "rm_1v1");
 press("period", "data-period", "365");
 expectRoster(10);
+assert.equal(profile, originalProfile, "Intermediate filter choices must not replace the displayed profile.");
 releasePlayer();
 await settle();
 expectProfile(1, 0, 1, -5);
 assert.match(profile, /All maps<\/th><td>1<\/td><td>0–1/);
 assert.match(profile, /One recorded rating, 1000 Elo/);
+assert.match(profile, /Opponent civilisations[\s\S]*?Incas<\/span><\/span><\/th><td>1<\/td><td>0–1<\/td><td>0%/);
+assert.doesNotMatch(profile, /GG teammates|data-profile-axis/);
 assert.doesNotMatch(profile, /class="chart-line"/);
 assert.equal(metric(profile, "profile-7-career-rate"), 45);
 assert.equal(metric(profile, "profile-7-peak"), 1600);
@@ -205,17 +242,18 @@ expectProfile(1, 0, 1, -5);
 press("#rosterTable", "data-profile-ladder", "unranked");
 expectProfile(1, 0, 0, null);
 assert.match(profile, /No Elo ratings in this period/);
+assert.doesNotMatch(profile, /Win rate by length|Best win streak/);
 assert.doesNotMatch(profile, /NaN|Infinity|data-count-key="profile-7-(percentage|change)"/);
 press("#rosterTable", "data-profile-period", "30");
 expectProfile(0, 0, 0, null);
 press("#rosterTable", "data-profile-ladder", "rm_team");
-expectChart(30, 2);
+expectChart(2, 30);
 press("#rosterTable", "data-profile-period", "365");
 expectProfile(10, 4, 4, 8);
-expectChart(365, 3);
+expectChart(3, 365);
 press("#rosterTable", "data-profile-period", "all");
 expectProfile(11, 5, 4, 15);
-expectChart(null, 4, when(400));
+expectChart(4, 400);
 assert.match(profile, /Oldest map/);
 assert.doesNotMatch(profile, /Future map/);
 assert.equal(metric(profile, "profile-7-career-rate"), 60);
@@ -249,6 +287,36 @@ assert.equal(requests.filter(name => name === "feed.json").length, 2, "Only the 
 assert.equal(requests.filter(name => name === "players/7.json").length, 1);
 console.log("PASS: independent profile filters, inherited selections, six headline counters, flagged ranks, optional modes and delayed history.");
 
+// Exact duration cutoffs and player-perspective results must survive small
+// samples. An untimed decided game counts toward the streak only.
+const records = [19.9, 20, 39.9, 40, null].map((durationMinutes, i) => ({
+  matchId: i, durationMinutes, won: i !== 1
+}));
+const lengths = context.AOE.playerLengths(records);
+assert.deepEqual(Array.from(lengths.bands, b => [b.games, b.wins]), [[1, 1], [2, 1], [1, 1]]);
+assert.equal(lengths.best, 3);
+assert.equal(lengths.lengths.games, 4);
+assert.equal(Math.round(lengths.lengths.total * 10), 1198);
+assert.equal(context.AOE.playerLengths([]).best, null);
+const me = { profileId: 7, name: "Aster", team: 1, won: true };
+const mate = { profileId: 9, name: "Birch", team: 1, won: true };
+const together = { members: [me, mate], ladder: "rm_team" };
+const withMate = (props) => ({...together, members: [me, {...mate, ...props}]});
+const partners = context.AOE.playerMatchups([
+  together, withMate({ name: "New name" }), withMate({ team: 2 }), withMate({ team: null }),
+  withMate({ won: false }), withMate({ won: null }), { ...together, vsAI: true },
+  { ...together, ladder: "unranked" }, { ...together, members: [me, mate, mate] }
+], 7, "rm_team", false);
+assert.deepEqual(Array.from(partners, r => [r.profileId, r.games, r.wins]), [[9, 3, 3]]);
+const duel = { ladder: "rm_1v1", members: [me], lineup: [me, { profileId: 8, team: 2, won: false, civ: "Incas" }] };
+const opponents = context.AOE.playerMatchups([
+  duel, { ...duel, vsAI: true }, { ...duel, lineup: [...duel.lineup, mate] },
+  { ...duel, lineup: [me, { ...duel.lineup[1], won: true }] },
+  { ...duel, lineup: [me, { ...duel.lineup[1], civ: null }] }
+], 7, "rm_1v1", true);
+assert.deepEqual(Array.from(opponents, r => [r.name, r.games, r.wins]), [["Incas", 1, 1]]);
+console.log("PASS: profile game/date axes, length boundaries, streaks, teammate identity and opponent perspectives.");
+
 press("#ledgerTabs", "data-ledger", "rm_team");
 press("clanPeriod", "data-period", "30");
 assert.equal(metric(element("#ledgerStats").innerHTML, "clan-matches"), 9);
@@ -264,6 +332,7 @@ press("clanPeriod", "data-period", "90");
 assert.equal(duoMetric("matches"), 4);
 assert.equal(Math.round(duoMetric("rate")), 33);
 assert.match(element("#clanFeed").innerHTML, /Older map/);
+assert.match(element("#clanFeed").innerHTML, /Older map<\/b><em>Goths · Huns<\/em>/, "The order matches the duo heading even for a reversed lineup");
 assert.doesNotMatch(element("#clanFeed").innerHTML, /AI map/);
 press("#breakdownViews", "data-view", "civ");
 assert.match(element("#clanBreakdown").innerHTML, /Aster<\/th><th[^>]*>Birch<\/th>/);

@@ -33,6 +33,7 @@ let requestFetch = fetch;
 
 const API = "https://data.aoe2companion.com/api";
 const MATCH_PAGE = 300;      // the largest page the service will serve
+const ROSTER_PAGE = 100;
 const MAX_MATCH_PAGES = 40;  // abort before committing if the upstream walk never ends
 
 const args = process.argv.slice(2);
@@ -100,31 +101,47 @@ async function loadClan() {
 /* An API match record, kept down to the fields the site actually reads.
    Mirrors the flattening in assets/js/aoe.js — teams collapse into one
    player list, since `player.team` already says which side each is on. */
-function trimMatch(match, images) {
-  const players = [];
+function positiveId(value) {
+  const id = toNumber(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
 
-  (match.teams || []).forEach((team, teamIndex) => {
-    (team.players || []).forEach((p) => {
+function trimMatch(match, images, profileId) {
+  if (!positiveId(match?.matchId) || !Array.isArray(match.teams) ||
+      !Number.isFinite(Date.parse(match.finished || match.started))) throw new Error("Invalid match record");
+  const players = [];
+  const participants = new Set();
+
+  match.teams.forEach(team => {
+    if (!Array.isArray(team?.players)) throw new Error("Invalid team in match " + match.matchId);
+    team.players.forEach(p => {
+      if (!p || (p.won != null && typeof p.won !== "boolean")) throw new Error("Invalid result in match " + match.matchId);
+      const id = positiveId(p.profileId);
+      if (id && participants.has(id)) throw new Error("Repeated player in match " + match.matchId);
+      if (id) participants.add(id);
       if (p.civName && p.civImageUrl) images.civs[p.civName] = p.civImageUrl;
       players.push({
-        profileId: p.profileId,
+        profileId: toNumber(p.profileId),
         name: p.name || null,
         country: p.country || null,
-        team: p.team != null ? p.team : teamIndex,
+        // Array positions can collide with real IDs and invent teammates.
+        team: positiveId(p.team ?? team.teamId),
+        ...(p.status === "ai" ? { isAI: true } : {}),
         civ: p.civName || null,
-        rating: p.rating != null ? p.rating : null,
-        ratingDiff: p.ratingDiff != null ? p.ratingDiff : null,
+        rating: toNumber(p.rating),
+        ratingDiff: toNumber(p.ratingDiff),
         /* null, not false: a scenario records no winner, and the site
            draws that as a dash rather than as a loss. */
-        won: p.won != null ? Boolean(p.won) : null
+        won: p.won ?? null
       });
     });
   });
+  if (!participants.has(profileId)) throw new Error("Missing requested player in match " + match.matchId);
 
   if (match.mapName && match.mapImageUrl) images.maps[match.mapName] = match.mapImageUrl;
 
   return {
-    matchId: match.matchId,
+    matchId: positiveId(match.matchId),
     ladder: match.leaderboardId || null,
     started: match.started || null,
     finished: match.finished || null,
@@ -135,7 +152,8 @@ function trimMatch(match, images) {
 
 /* ---------- pulls ---------- */
 
-const toNumber = (v) => (v != null && v !== "" && isFinite(Number(v)) ? Number(v) : null);
+const toNumber = (v) => ((typeof v === "number" || (typeof v === "string" && v.trim())) &&
+  Number.isFinite(Number(v)) ? Number(v) : null);
 
 // Both the clan leaderboard and the individual profile publish ladder records.
 // Missing win counts must stay unknown when either source omits them.
@@ -158,19 +176,30 @@ function ladderRecord(entry) {
    has to appear, so the three boards are unioned on profile id. */
 async function pullClanMembers(clanTag, ladderIds, members) {
   for (const id of ladderIds) {
-    let players = [];
+    const players = new Map();
     try {
-      const payload = await api(
-        API + "/leaderboards/" + id + "?clan=" + encodeURIComponent(clanTag) +
-        "&page=1&per_page=100&language=en"
-      );
-      if (!Array.isArray(payload.players)) throw new Error("Invalid leaderboard payload");
-      players = payload.players;
+      for (let page = 1; ; page++) {
+        const payload = await api(
+          API + "/leaderboards/" + id + "?clan=" + encodeURIComponent(clanTag) +
+          "&page=" + page + "&per_page=" + ROSTER_PAGE + "&language=en"
+        );
+        if (!Array.isArray(payload?.players)) throw new Error("Invalid leaderboard payload");
+        const total = toNumber(payload.total);
+        const pageSize = positiveId(payload.perPage) || ROSTER_PAGE;
+        const before = players.size;
+        for (const entry of payload.players) {
+          const profileId = positiveId(entry?.profileId);
+          if (!profileId || typeof entry.name !== "string" || !entry.name.trim()) throw new Error("Invalid leaderboard player");
+          players.set(profileId, { ...entry, profileId });
+        }
+        if (total == null ? payload.players.length < pageSize : players.size >= total) break;
+        if (players.size === before || page >= 40) throw new Error("Incomplete leaderboard");
+      }
     } catch (err) {
       throw new Error("Leaderboard " + id + " failed: " + err.message);
     }
 
-    for (const entry of players) {
+    for (const entry of players.values()) {
       let member = members.get(entry.profileId);
       if (!member) {
         member = {
@@ -212,15 +241,19 @@ function avatarUrl(profile) {
 async function pullProfiles(ids) {
   const cards = {};
   if (!ids.length) return cards;
-  const payload = await api(API + "/profiles?profile_ids=" + ids.join(",") + "&language=en");
-  if (!Array.isArray(payload.profiles)) throw new Error("Invalid profile cards payload");
-  for (const profile of payload.profiles) {
-    cards[profile.profileId] = {
-      avatar: avatarUrl(profile),
-      platform: profile.platformName || null,
-      games: toNumber(profile.games),
-      drops: toNumber(profile.drops)
-    };
+  for (let offset = 0; offset < ids.length; offset += ROSTER_PAGE) {
+    const batch = ids.slice(offset, offset + ROSTER_PAGE);
+    const payload = await api(API + "/profiles?profile_ids=" + batch.join(",") + "&language=en");
+    if (!Array.isArray(payload.profiles)) throw new Error("Invalid profile cards payload");
+    for (const profile of payload.profiles) {
+      if (!batch.includes(positiveId(profile?.profileId))) continue;
+      cards[profile.profileId] = {
+        avatar: avatarUrl(profile),
+        platform: profile.platformName || null,
+        games: toNumber(profile.games),
+        drops: toNumber(profile.drops)
+      };
+    }
   }
   if (ids.some(id => !cards[id])) throw new Error("Missing profile cards");
   return cards;
@@ -232,12 +265,17 @@ async function pullProfiles(ids) {
 async function pullPlayerDetail(profileId) {
   const profile = await api(API + "/profiles/" + profileId + "?language=en&page=1");
 
-  if (!profile || !profile.name) throw new Error("Invalid player profile " + profileId);
+  if (typeof profile?.name !== "string" || !profile.name.trim() || positiveId(profile.profileId) !== profileId) {
+    throw new Error("Invalid player profile " + profileId);
+  }
   const historyByLadder = {};
   for (const entry of profile.ratings || []) {
     const points = entry.ratings || [];
-    // Arrives newest-first; charts want oldest-first.
-    if (points.length) historyByLadder[entry.leaderboardId] = points.slice().reverse();
+    // Both chart sampling and pointer lookup need chronological points.
+    if (points.length) historyByLadder[entry.leaderboardId] = points
+      .filter(p => Number.isFinite(Date.parse(p?.date)) && toNumber(p.rating) != null)
+      .map(p => ({ ...p, rating: toNumber(p.rating), ratingDiff: toNumber(p.ratingDiff) }))
+      .sort((a, b) => Date.parse(a.date) - Date.parse(b.date) || a.games - b.games);
   }
 
   const boards = {};
@@ -258,7 +296,7 @@ async function pullPlayerDetail(profileId) {
     allTimeGames: toNumber(profile.games),
     drops: toNumber(profile.drops),
     boards,
-    linked: (profile.linkedProfiles || []).map((alt) => ({
+    linked: (profile.linkedProfiles || []).filter(alt => typeof alt?.name === "string" && alt.name.trim()).map((alt) => ({
       profileId: alt.profileId,
       name: alt.name,
       games: toNumber(alt.games)
@@ -283,10 +321,11 @@ async function pullPlayerMatches(profileId, store, images, complete, knownStore)
   // fetched for another member. In-progress matches must be revisited.
   const known = new Set([...knownStore.values()].filter(match => match.finished &&
     match.players.some(player => player.profileId === profileId)).map(match => String(match.matchId)));
+  const visited = new Set();
 
   while (page < MAX_MATCH_PAGES) {
     page++;
-    let list;
+    let list, pageSize;
     try {
       const payload = await api(
         API + "/matches?profile_ids=" + profileId +
@@ -294,6 +333,7 @@ async function pullPlayerMatches(profileId, store, images, complete, knownStore)
       );
       if (!Array.isArray(payload.matches)) throw new Error("Invalid match payload");
       list = payload.matches;
+      pageSize = positiveId(payload.perPage) || MATCH_PAGE;
     } catch (err) {
       // The caller rejects the entire refresh before committing this store.
       failed = err.message;
@@ -301,17 +341,20 @@ async function pullPlayerMatches(profileId, store, images, complete, knownStore)
       break;
     }
 
+    const before = visited.size;
     let newHere = 0;
     for (const match of list) {
-      if (match.matchId == null || !Array.isArray(match.teams)) throw new Error("Invalid match record");
-      const key = String(match.matchId);
+      const record = trimMatch(match, images, profileId);
+      const key = String(record.matchId);
+      visited.add(key);
       if (!store.has(key)) newHere++;
-      // Overwrite: a game stored while still in progress gains its `finished`.
-      store.set(key, trimMatch(match, images));
+      // Another player's cached response can still show this game in progress.
+      if (record.finished || !store.get(key)?.finished) store.set(key, record);
     }
     fresh += newHere;
 
-    if (list.length < MATCH_PAGE) { reachedEnd = true; break; }
+    if (list.length && visited.size === before) throw new Error("Repeated match page for " + profileId);
+    if (list.length < pageSize) { reachedEnd = true; break; }
     if (!FULL && complete && list.every(match => known.has(String(match.matchId)))) {
       stoppedAtKnown = true;
       break;
@@ -336,7 +379,8 @@ async function pullCountryTotals(roster, ladderIds) {
           API + "/leaderboards/" + ladder + "?country=" + encodeURIComponent(country) +
           "&page=1&per_page=1&language=en"
         );
-        if (payload.total != null) totals[ladder + "|" + country] = payload.total;
+        const total = positiveId(payload.total);
+        if (total) totals[ladder + "|" + country] = total;
       } catch { /* decoration; the page falls back to a bare rank */ }
     }
   }

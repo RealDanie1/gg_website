@@ -39,9 +39,14 @@ window.GG_SNAPSHOT = (function () {
 
   return {
     register: function (url, value) { files.set(url, value); },
+    forget: function (url) { files.delete(url); },
     getJson: function (url) {
       if (window.location && window.location.protocol === "file:") return readLocal(url);
-      return fetch(url, { cache: "no-cache" }).then(function (response) {
+      var options = { cache: "no-cache" };
+      if (window.AbortSignal && window.AbortSignal.timeout) {
+        options.signal = window.AbortSignal.timeout(url.endsWith("/feed.json") ? 60000 : 20000);
+      }
+      return fetch(url, options).then(function (response) {
         if (!response.ok) throw new Error("Stored data request failed (" + response.status + ")");
         return response.json();
       });

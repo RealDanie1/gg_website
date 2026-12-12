@@ -3,7 +3,7 @@
 .lm-card { background:#101315; border:1px solid var(--line); border-top:2px solid var(--red); }
 .lm-card + .lm-card { margin-top:12px; }
 .lm-head { display:flex; align-items:center; gap:14px; padding:18px 22px; background:linear-gradient(90deg,rgba(8,11,11,.96),rgba(8,11,11,.73) 46%,rgba(8,11,11,.5)),url(../img/cities/thumb-03.webp) center 53%/cover; }
-.lm-info { flex:1; min-width:0; }
+.lm-info { flex:1; min-width:0; overflow-wrap:anywhere; }
 .lm-meta { display:flex; gap:12px; flex-wrap:wrap; align-items:center; font:500 var(--fs-micro) var(--mono); color:#c0c3be; }
 .lm-meta b { color:#ffa3a5; letter-spacing:.07em; }
 .lm-title { display:flex; align-items:center; flex-wrap:wrap; gap:4px 18px; margin:4px 0; }
@@ -14,7 +14,8 @@
 .lm-watch:hover { background:#cc3039; }
 .lm-info p,.lm-toggle { font-size:var(--fs-mini); }
 .lm-map { width:clamp(56px,9vw,92px); height:auto; }
-.lm-toggle { padding:6px 9px; border:1px solid var(--line-hard); border-radius:3px; background:#151817; }
+.lm-toggle { padding:6px 9px; min-height:38px; border:1px solid var(--line-hard); border-radius:3px; background:#151817; }
+.lm-toggle:hover { border-color:var(--muted); }
 .lm-teams { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-top:1px solid var(--line); }
 .lm-teams section { min-width:0; padding:12px 18px 8px; }
 .lm-teams section:nth-child(even) { border-left:1px solid var(--line); }
@@ -37,4 +38,5 @@
   .lm-teams section { padding:10px 13px; }
   .lm-teams section:nth-child(even) { border-left:0; border-top:1px solid var(--line); }
   .lm-player { min-height:32px; }
+  .lm-toggle,.lm-watch { min-height:44px; }
 }

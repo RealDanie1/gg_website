@@ -20,7 +20,8 @@ const CLAN = {
   discordGuildId: "833120416603963453",
 
   /* ------------------------------------------------------------------
-     PLAYER NOTES  — keyed by exact in-game name.
+     PLAYER NOTES  — use "id:12345" to follow a player through renames.
+     Exact in-game names also work.
      Everything else (Elo, peak, wins, losses, country, rank, streak)
      is fetched by the scheduled job and must NOT be typed here.
 
@@ -29,7 +30,7 @@ const CLAN = {
      without the flavour text.
      ------------------------------------------------------------------ */
   notes: {
-    gg_Small_Head: {
+    "id:5827518": { // gg_Small_Head, now gg | Small_Head
       role: "The Holdfast",
       specialty: "Macro · defense · siege control",
       bio: "A patient field commander who turns pressure into shape, then shape into the winning fight."
