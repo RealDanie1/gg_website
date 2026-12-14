@@ -140,6 +140,9 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 await settle();
 assert.ok(!requests.includes("players/7.json"), "Player histories should load on demand.");
 const waitingRoster = element("#rosterTable").innerHTML;
+assert.deepEqual(element("#ladderSwitch").innerHTML.match(/data-ladder="[^"]+"/g).slice(0, 2),
+  ['data-ladder="rm_1v1"', 'data-ladder="rm_team"']);
+assert.match(element("#ladderSwitch").innerHTML, /data-ladder="rm_team" aria-pressed="true"/);
 const waitingLedger = element("#clanBreakdown").innerHTML;
 assert.match(element("#rosterStatus").textContent, /Loading matches/);
 assert.doesNotMatch(element("#rosterCoverage").textContent, /Loading/, "Progress should not resize the filter row");
@@ -166,6 +169,8 @@ press("clanPeriod", "data-period", "30");
 press("#rosterTable", "data-lineup-row", "7");
 assert.match(profile, /data-profile-period="30" aria-pressed="true"/);
 assert.match(profile, /data-profile-ladder="qp_rm_team"/);
+assert.deepEqual(profile.match(/data-profile-ladder="[^"]+"/g).slice(0, 2),
+  ['data-profile-ladder="rm_1v1"', 'data-profile-ladder="rm_team"']);
 assert.match(profile, /Loading match results/);
 failHistory();
 await settle();
