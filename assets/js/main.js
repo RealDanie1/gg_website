@@ -521,7 +521,7 @@
     asOf: Date.now(),
     rosterSort: "rating",
     rosterSortDirection: "desc",
-    clanView: { ladder: CLAN.ladders[0].id, period: "30", tab: "duos", sort: "volume", showAll: false, page: 0 },
+    clanView: { ladder: "rm_1v1", period: "30", tab: "duos", sort: "volume", showAll: false, page: 0 },
     pair: null,
     rosterError: false,
     snapshotChanged: false,
@@ -566,8 +566,9 @@
   var requestedRoster = { ladder: state.rosterLadder, period: state.rosterPeriod };
   var switchEl = $("#ladderSwitch");
   function modeButtons(attr, selected) {
+    var order = attr === "data-ledger" ? ["rm_1v1"].concat(modeOrder) : modeOrder;
     return Object.keys(LADDER_LABEL).sort(function (a, b) {
-      var first = modeOrder.indexOf(a), second = modeOrder.indexOf(b);
+      var first = order.indexOf(a), second = order.indexOf(b);
       return (first < 0 ? Infinity : first) - (second < 0 ? Infinity : second) || a.localeCompare(b);
     }).map(function (id) {
       return '<button type="button" ' + attr + '="' + esc(id) + '" aria-pressed="' +

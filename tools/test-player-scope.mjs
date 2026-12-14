@@ -145,7 +145,11 @@ assert.match(element("#rosterStatus").textContent, /Loading matches/);
 assert.doesNotMatch(element("#rosterCoverage").textContent, /Loading/, "Progress should not resize the filter row");
 assert.match(element("#ledgerStats").innerHTML, /Match activity/);
 assert.doesNotMatch(element("#ledgerStats").innerHTML, /data-count-value/, "Loading should reserve space without showing a false zero");
-press("#ledgerTabs", "data-ledger", "rm_1v1");
+const initialModes = element("#ledgerTabs").innerHTML.match(/data-ledger="[^"]+" aria-pressed="[^"]+"/g);
+assert.deepEqual(initialModes.slice(0, 2), [
+  'data-ledger="rm_1v1" aria-pressed="true"',
+  'data-ledger="rm_team" aria-pressed="false"'
+]);
 assert.match(element("#ledgerStats").innerHTML, /Active players/);
 press("#breakdownViews", "data-view", "opponents");
 assert.equal(element("#breakdownSort").hidden, true, "Pending selections must update visible controls");
