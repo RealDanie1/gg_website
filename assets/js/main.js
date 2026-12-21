@@ -529,7 +529,7 @@
     feed: [],            // one row per clan-member appearance
     games: [],           // one row per match, with the members in it
     periodCache: new Map(),    // date windows prepared from the complete feed
-    rosterLadder: "rm_team",
+    rosterLadder: "rm_1v1",
     openPlayer: null,
     profileLadder: null,
     profilePeriod: null,

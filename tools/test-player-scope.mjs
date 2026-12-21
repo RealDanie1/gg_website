@@ -142,7 +142,7 @@ assert.ok(!requests.includes("players/7.json"), "Player histories should load on
 const waitingRoster = element("#rosterTable").innerHTML;
 assert.deepEqual(element("#ladderSwitch").innerHTML.match(/data-ladder="[^"]+"/g).slice(0, 2),
   ['data-ladder="rm_1v1"', 'data-ladder="rm_team"']);
-assert.match(element("#ladderSwitch").innerHTML, /data-ladder="rm_team" aria-pressed="true"/);
+assert.match(element("#ladderSwitch").innerHTML, /data-ladder="rm_1v1" aria-pressed="true"/);
 const waitingLedger = element("#clanBreakdown").innerHTML;
 assert.match(element("#rosterStatus").textContent, /Loading matches/);
 assert.doesNotMatch(element("#rosterCoverage").textContent, /Loading/, "Progress should not resize the filter row");
@@ -158,7 +158,7 @@ press("#breakdownViews", "data-view", "opponents");
 assert.equal(element("#breakdownSort").hidden, true, "Pending selections must update visible controls");
 press("#ledgerTabs", "data-ledger", "rm_team");
 press("#breakdownViews", "data-view", "duos");
-press("#ladderSwitch", "data-ladder", "rm_1v1");
+press("#ladderSwitch", "data-ladder", "unranked");
 press("period", "data-period", "all");
 press("clanPeriod", "data-period", "all");
 assert.equal(element("#rosterTable").innerHTML, waitingRoster, "Keep the displayed ladder while match data is pending.");
